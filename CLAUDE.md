@@ -1,6 +1,6 @@
 # CLAUDE.md
 
-多平台搶票機器人（Tixcraft / KKTIX / 寬宏 / TicketPlus）+ 本機 War-Room 網頁 GUI。只剩 API 引擎（舊 nodriver 腳本已移除）。
+多平台搶票機器人（Tixcraft / KKTIX / 寬宏 / TicketPlus / ibon）+ 本機 War-Room 網頁 GUI。只剩 API 引擎（舊 nodriver 腳本已移除）。
 
 ## 架構 1 分鐘版
 
@@ -9,9 +9,11 @@
   - `KKTIX` → `python -m kktix_api`（nodriver 開瀏覽器登入 → 純封包偵測：base_info 抓票種目錄 + register_info 高頻偵測開賣 → fetch 送單。票種是 Angular 前端渲染，raw HTML 拿不到，所以走 KKTIX JSON API。slug 要用「場次」slug 非「活動」slug）
   - `TICKETPLUS` → `python -m ticketplus_api`（見下方專節；全 JSON API，**開賣偵測不需要登入**）
   - `KHAM`（寬宏）→ `python -m kham_api`（nodriver 登入 → 全程頁內 fetch 打 ASP.NET 頁面；驗證碼 ddddocr + 限制 25 字元集；後端在台灣 GCP，不能搬美東。細節見 [kham_api/__init__.py](kham_api/__init__.py)）
+  - `IBON` → `python -m ibon_api`（**純 curl_cffi、不需要瀏覽器**：登入只要 `ibonqware` 一顆 cookie。偵測打 `ticket.ibon.com.tw` 的 JSON API，送單打 `orders.ibon.com.tw` 的 UTK02 —— 跟寬宏是同一套 ASP.NET 售票軟體。見下方專節）
 - **瀏覽器層分兩套（刻意的，不要統一）**：拓元走 **Selenium**（[browser_login.py](browser_login.py) / [finalize.py](tixcraftapi/finalize.py)），KKTIX / 寬宏 / 遠端登入走 **nodriver**。2026-07-26 曾把拓元改成 nodriver，實測被鎖，已整包回退——**不要再改**。改 nodriver 那次踩到的兩個坑（哪天真要動再看）：`Network.clearBrowserCookies` 是「整個 profile 全域清空」，連 Google / FB 登入 cookie 一起殺（selenium 的 `delete_all_cookies()` 只清目前 domain，語意完全不同，賠掉一個 profile）；`tab.evaluate` 值 falsy 時回原始 RemoteObject，`bool()` 恆真
 - **驗證碼**：統一走 [captchaAI/predict.py](captchaAI/predict.py) 的 `recognize_captcha(bytes)`（自訓 ONNX），[tixcraftapi/captcha.py](tixcraftapi/captcha.py) 呼叫它，**不要自己建 OCR 實例**
 - **GUI**：[webgui/](webgui/) 是 FastAPI + 原生 JS 的本機網頁版（`python run_webgui.py` 啟動），每張卡片對應一個 Python 子進程
+- **根目錄只放 runtime 必要檔**：診斷 / 壓測腳本在 [tools/](tools/)（`python tools/bench_xxx.py`，開頭自己把專案根加進 `sys.path`）；VPS / AWS 東京機 / 多 IP 的維運腳本、圖示、`vps_desktop/` 整組在 [deploy/](deploy/)（彼此用 `$PSScriptRoot` / `%~dp0` 互找，**要搬就整組搬**；VPS 端路徑寫在 [setup_vps.sh](deploy/setup_vps.sh)）
 
 ## tixcraftapi/ 套件結構（API 模式，FSM 架構）
 
@@ -72,7 +74,7 @@ AREA 299ms/73KB       /activity 399ms/542KB  GAME 527ms/58KB
   真正有感的是砍發數。剩下的 AREA 那發砍不掉 —— 要即時票況
 - 拓元的 TTFB 波動很大（同一個 AREA 頁量到 299~573ms），單次數字別當定論
 
-**階段分解實測（[bench_tixcraft_profile.py](bench_tixcraft_profile.py)，2026-08-16 本機）**：
+**階段分解實測（[tools/bench_tixcraft_profile.py](tools/bench_tixcraft_profile.py)，2026-08-16 本機）**：
 把一發請求拆成 DNS/TCP/TLS/伺服器/下載，確認「客戶端這邊已經沒有東西可以省」：
 ```
 GAME 頁 第1發(冷)  772ms │ DNS 54  TCP 46  TLS 60 │ 伺服器 611 │ 下載  1 │ 58KB HTTP/2
@@ -85,7 +87,7 @@ GAME 頁 第4發(熱)  513ms │ DNS  0  TCP  0  TLS  0 │ 伺服器 499 │ �
 - **CPU（⑧）佔 0.0%**：一發 525ms 裡 CPU 時間量不到，100% 純等網路 —— context switch
   不可能是瓶頸，加 thread 也不會變快（只會多付新連線的 145ms）
 - **⇒ 唯一的槓桿是「少發幾發」**（⑦）。這也是 cache.py 和 form fast path 的由來
-- 工具用法：`python bench_tixcraft_profile.py --profile <chrome profile 名>`。
+- 工具用法：`python tools/bench_tixcraft_profile.py --profile <chrome profile 名>`。
   **一定要帶真 cookie 且讓瀏覽器先載入要量的那一頁** —— 只開首頁拿到的 cookie 打 GAME
   頁仍是 401（eps 挑戰按路徑跑），量到的會是 5.9KB 的挑戰頁而不是 58KB 的真頁面。
   底層要用 `Curl` 不能用 `requests.Session`（後者請求完會 `reset()`，`getinfo` 全歸零），
@@ -118,6 +120,19 @@ iv `!@#$FETIXEVENTiv`（前端 bundle 模組 9263 硬寫的），見 [crypto.py]
 | [ticketplus_api/reserve.py](ticketplus_api/reserve.py) | 送單：`enqueue`（排隊拿 uuid）→ `reserve`（換 orderId）。**唯一需要 token 的地方** |
 | [ticketplus_api/browser_session.py](ticketplus_api/browser_session.py) | nodriver：登入抓 token、搶到後導向訂單頁。沒有 /login 路由（登入是 dialog），開活動頁等 `user` cookie 出現 |
 | [ticketplus_api/__main__.py](ticketplus_api/__main__.py) | 串接：取 token → 建 plan → 倒數 → `poll_and_grab` → 訂單頁 + LINE 推播 |
+| [ticketplus_api/js_click.py](ticketplus_api/js_click.py) | **JS 點擊模式**（`TP_JS_CLICK`，GUI「遠大JS點擊」）：nodriver 在官網購票頁點「更新票數」→ 展開票區 → 按加號 → 下一步，送單交給官網前端。購票頁結構寫在檔頭 |
+
+**JS 點擊模式（2026-12-02）**：在 `build_plan` 之後、「啟動先換 token」之前分流 —— refresh_token 是輪替的，外面換一次瀏覽器那顆就作廢、點擊流程會被登出，所以這模式 token 全程交給官方前端自己續命。只吃 `COOKIE_SOURCE=userdata`。
+- **送出去的還是同一組 enqueue / reserve**，排隊 10s 跟 121 照樣會遇到；偵測吃官網 CDN 快取（TTL ~1.5s）+ refresh 固定 500ms，比 API 模式慢
+- 坑：**判斷可見不能用 `offsetParent`** —— `.float-btn`（更新票數）跟 `.v-dialog--active`（失敗對話框）都是 `position:fixed`，`offsetParent` 永遠 null，會看不到失敗訊息。用 `getClientRects().length`
+- 坑：`.nextBtn` 3s 就出來、票種列表要 ~8s 才載完，要等 `.v-progress-circular` 消失才算就緒，不然會誤判「沒票」
+- 坑：nodriver `evaluate` 回物件 / falsy 值不可靠，頁面端一律 `JSON.stringify` 再 `json.loads`
+- 坑（2026-12-02 正式跑卡死）：**不要用 nodriver `tab.get()` 開頁** —— 它等 CDP 導航事件，連線卡住時永遠不回（頁面其實已經跳過去了）。改成 `location.assign` + 自己輪詢（每步都有超時），連續沒回應就 `browser.get(url, new_tab=True)` 換新分頁接手
+- **每輪先掃全場有剩的再挑**（2026-12 使用者回報：原本照順序找第一個加號能按的，頁面一直顯示黃3H區有票、送出卻一直 121，連送 25 輪）：`_SCAN_JS` 直接讀官網選票元件（有 `tickets` 陣列 + `addCount` 方法那個 Vue 元件）的資料判斷誰有剩，條件照抄它加號的 disabled 判斷，用 productId 對應 plan；`_choose` 依 `AREA_AUTO_SELECT_MODE` 挑：隨機 = 有剩的裡面隨機、由上而下 / 由下而上 = 頁面位置、其餘照志願。送單被打回的票種冷卻 20s 先讓別區上
+- 坑：**票種名稱要「最長前綴」比對** —— 同一區常有「全票」跟「全票+加購福利」，用 includes / startsWith 要買全票會點到加購那列（買錯票種）。plan 帶全場票區 / 票種名（含被排除的）給頁面比對
+- 坑：**換目標前畫面上的張數一定要歸零**（加號按到一半失敗、下一步按不下去）—— 無劃位活動可以同時選多種票，不清掉會一起送出去多買。有殘留就整頁重載
+- **登入也不能在外面換 token**（`open_and_login(refresh_outside=False)`）：官網前端換不換看的是它自己的 `expiredTime` cookie，我們在外面換完它不知道，下次拿作廢的 refresh_token 去換 → Refresh Failed → 登出。過期但有 refresh_token 就照收，進購票頁時前端自己會換
+- 實測（真帳號 profile，只選張數不按下一步）：無劃位、有劃位（含跳過不存在的票區、展開面板）都選得到 2 張、下一步變可按。**分組座位（GroupSeat）、按下一步之後的排隊/成功/失敗對話框都還沒實測**
 
 **登入態不是 session cookie**：是 JS 寫的 `user` cookie（非 httpOnly），內容 URL-encoded JSON
 `{"access_token": "<JWT>"}`。前端每支 API 自己塞 `Authorization: Bearer`，所以**只要那串 token，
@@ -217,6 +232,8 @@ GET {CONFIG_API}/get?eventId=<明文 eventId>   →  result.event.isLottery
   `estimate` 零命中，官方自己也看不到，所以任何「查排隊名次」的想法都不用試
 - **`localCheck` = 伺服器叫前端自己重查票況再決定要不要繼續排**（不是錯誤）。官方收到
   它會 `isRefresh=true` → `refreshTicket()` → 重打票況，票沒了就自產 errCode 121。
+  **但 121 伺服器也會回**（2026-11-19 清票實測，enqueue 跟 reserve 都會）：排到 uuid 後 reserve 回 121、
+  或等完 137 的 10 秒再 enqueue 回 121 —— 都是「排隊那 10 秒內這個票種被買走了」。照售完處理換下一區即可
   我們的做法是直接重排一次，等價
 - **網路上流傳的「honeypot sessionId」是誤判**：bouob/tickets_hunter 硬寫
   `c18900a1d5f295218fe60b982d7ece96` 說遠大會對被抓到的 bot 回假資料。實查
@@ -238,7 +255,7 @@ GET {CONFIG_API}/get?eventId=<明文 eventId>   →  result.event.isLottery
 - **TicketPlus 一律回 HTTP 200，成敗全看 errCode**，不要看 status code。完整對照表在
   `reserve.ERR_MESSAGES`（官方沒文件，是拿前端 `errorHandler` 的分支 × `/assets/lang/tw.json`
   的訊息湊出來的）。特別注意 **999 不是伺服器回的** —— 是前端 axios `.catch()` 自己捏的碼，
-  代表網路/HTTP 層掛了，該重試不該當成沒票；121 同理也是前端自產
+  代表網路/HTTP 層掛了，該重試不該當成沒票。121 前端會自產、**伺服器也會回**（見上面 localCheck 那條）
 - 搶到後票只保留 **15 分鐘**（實測有活動設 10 分鐘，以 reserve 回應的 `expiryTimestamp` 為準），逾時自動釋放；要主動放掉打 `POST ticket/api/v1/release` `{orderId, culturePointInfo:{}}`
 - **專屬代碼 / 序號**（`PRESALE_CODE` → `payload.serialNumber`，enqueue 跟 reserve 都要帶）：
   欄位只在 `hasSerial && transactionValidType` 都成立時渲染 —— 票種的 `serialKey` 非空
@@ -278,11 +295,113 @@ GET {CONFIG_API}/get?eventId=<明文 eventId>   →  result.event.isLottery
 - **圖形驗證碼**：errCode **135**（驗證失敗）/ **136**（已過期）代表這場有 captcha（`api/captcha/api/v1/generate`，另有 reCAPTCHA sitekey 在 bundle 裡）。本 bot **未實作**，遇到只能中止 —— 目前實測的活動都沒觸發
 - 送單成功後**直接導結帳確認頁**（`browser_session.checkout_url`）：有劃位 → `/confirmSeat/<加密eventId>/<加密sessionId>`（ConfirmSt），無劃位 → `/confirm/…`（Order2），跟前端 `nextStep` 自己的路由判斷一致。這兩頁 `init()` 會先打 `getUserCurrentReservedOrder`，有保留中的訂單就 `setReservedData()` 純從伺服器重建（**不依賴搶票當下的前端狀態**），沒訂單才自己退回 Order1 —— 所以直接跳是安全的，不用先繞 Order1
 
+## ibon_api/ 套件結構（ibon 售票，兩個網域兩套系統）
+
+**ibon 是唯一「偵測跟送單不在同一個網域」的平台**，而且那兩個網域的性格完全相反：
+
+| 網域 | 是什麼 | 耐不耐打 |
+|------|--------|----------|
+| `ticket.ibon.com.tw` | Angular SPA + JSON API | **很耐打**（0.3s 一發連續幾百發都 200） |
+| `orders.ibon.com.tw` | **UTK02 ASP.NET**（跟寬宏同一套售票軟體） | **有自家 WAF，會依 IP 近期流量機率性擋** |
+
+活動走哪一條由 `GetGameInfoList` 的 **`Rush`** 決定，實測 507 個場次裡 **506 個是 `Rush=0`**
+（走 orders UTK02），只有 1 個 `Rush=1`（留在 Angular，前端自己 AES 加密訂單直送購物車）。
+兩條都做了，主力是前者。
+
+| 檔案 | 職責 |
+|------|------|
+| [ibon_api/__init__.py](ibon_api/__init__.py) | 常數 + **踩點全集**（兩個網域怎麼分工、WAF、登入、開賣前拿不到場次代碼的限制） |
+| [ibon_api/session.py](ibon_api/session.py) | curl_cffi session、`extract_ibonqware`（整串 cookie / 只有這顆 / 只有值都吃）、三種 header、`check_login`、keepalive |
+| [ibon_api/catalog.py](ibon_api/catalog.py) | `ticket.ibon.com.tw` 的 JSON API（活動 / 場次 / Rush 票區 / GetIV）+ `GamePoller` 開賣偵測 |
+| [ibon_api/parsing.py](ibon_api/parsing.py) | 純函式：票區頁 inline `jsonData`、張數頁 DataGrid、選位頁 `var data`、WAF 頁判斷、關鍵字選區 |
+| [ibon_api/reserve.py](ibon_api/reserve.py) | 三種送單：`buy_quantity`（ASP.NET postback）/ `buy_seats`（UTK0205 ajax）/ `buy_rush`（AES 直送購物車） |
+| [ibon_api/crypto.py](ibon_api/crypto.py) | Rush 模式的 AES-256-CBC（key 硬寫在前端 bundle，IV 由 `GetIV` 當場給） |
+| [ibon_api/cache.py](ibon_api/cache.py) | 存上次學到的 `PERFORMANCE_ID`（`profiles/acc_N/ibon_cache.json`），下次冷啟動省一發偵測 |
+| [ibon_api/browser_session.py](ibon_api/browser_session.py) | **選配**：nodriver 登入抓 cookie、搶到後開購物車。主線完全不用它 |
+| [ibon_api/__main__.py](ibon_api/__main__.py) | 串接 + 清票迴圈 |
+
+跟 [scanner/ibon.py](scanner/ibon.py) 是**不同的東西、不要合併**：scanner 是「全站有哪些活動
+要開賣」的掃描器（只打 `GetIndexData` / `GetDetailData`，免登入、走 requests），
+`ibon_api/` 是「這一場怎麼搶到手」的引擎。兩邊都會碰 `ticket.ibon.com.tw` 的 API，
+但用途、節奏、依賴（curl_cffi vs requests）都不一樣。
+
+**登入只要 `ibonqware` 一顆（2026-09-21 實測）**：domain `.ibon.com.tw`，兩個網域共用。
+只帶這一顆、**連 `cf_clearance` 都不帶**，orders 照樣認得出會員、`GetIV` 照樣給得出 `User_id`。
+所以 ibon 的主要模式是 `COOKIE_SOURCE="string"` 直接貼 cookie，`"userdata"` 只是替代方案
+（登入本身走 OPENPOINT SSO，bot 不碰）。cookie 過期時 HTTP 還是 200、只是 `User_id` 變空
+—— **要看內容不能看狀態碼**，`session.check_login()` 就是幹這個的。
+
+**開賣前拿不到 `PERFORMANCE_ID`，這是設計上的硬限制**：`GetGameInfoList` 在 `CanBuy=false`
+時 `Href` 回 null，而 `Href` 是全站唯一吐 `PERFORMANCE_ID` 的地方 —— `GetDetailData` /
+`GetSeoData` / `GetOtherData` 都沒有，舊的選日期頁 `UTK0201_.aspx?PRODUCT_ID=…` **已經 404**
+（ibon 把它搬到 Angular 了，這點跟寬宏不一樣）。所以：
+- 開賣偵測 = poll `GetGameInfoList` 等 `Href` 冒出來（500B / ~70ms，超輕）
+- 學到之後寫進 `cache.py`，下次冷啟動直接打票區頁
+- `GetDetailData` 的 **`ActivityCode` 就是 `PRODUCT_ID`**（三個活動都對得上），開賣前也拿得到，
+  可以用來確認代碼填對了
+- 附帶好處：`GetGameInfoList` 每筆都帶 **`NowDT`（伺服器時間，精度 0.1µs）**，對時比 HTTP
+  `Date` header（只有秒）準得多
+
+**WAF：`orders` 會依 IP 近期流量機率性拒絕（HTTP 403 + 6.3KB「連線安全檢查」頁）**。
+2026-09-21 從家用 IP 量到的曲線：
+```
+IP 乾淨時          1.5 req/s 連打 25 發 → 25/25 都 200
+累積打到 ~70 發後   拒絕率跳到 ~50% 並卡住
+降到 30s 一發       連跑 20 分鐘 40 發，403 佔 50%（前半 45% / 後半 55%）—— 看不到回復趨勢
+```
+- **換 impersonate 指紋沒用**（chrome124/131/136/142/145/146、safari184、firefox135 全試過）
+- **重用 session 帶著 `__cf_bm` / `_cfuvid` 也沒用**
+- 同一時間 `ticket.ibon.com.tw` 的 API 完全不受影響
+⇒ 所以節奏常數分兩套（[__main__.py](ibon_api/__main__.py) 開頭）：`DETECT_INTERVAL=0.3`（API）
+vs `AREA_POLL_INTERVAL=1.0`（orders）。403 當「立刻重試」不是「被封鎖」——
+`_get_page` 會先原地快速重試 2 次（0.4s），還是不行才丟回主迴圈等 `WAF_COOLDOWN`。
+**絕對不要拿 orders 當輪詢目標**，倒數期間的 keepalive 也打 API 不打 orders。
+**正式開搶前也不要用同一個 IP 對 orders 做大量測試** —— 半小時前的乾跑會讓你帶著
+50% 拒絕率進 T-0；要試就開 proxy 或換機器。多開時同理：N 個 instance 共用一個
+出口 IP 就是 N 倍流量。
+
+**一般模式的三頁（跟寬宏同構，但渲染方式不同）**：
+- `UTK0201_000` 選票區：票區**不是 server render 的表格**，是 inline 的
+  `const jsonData = '[…]'` 給 JS 畫。`AMOUNT` 是字串：數字（精確剩餘）/ `熱賣中`（多到不講）/
+  `已售完`；**權威判斷看 `BACKGROUND_COLOR == "disabled"`**，不要只看 `AMOUNT` 的字
+- 點下去進哪一頁，逐字照 inline 的 `Send()` 判斷（`parsing.next_page_kind`）：
+  `chooseType=2` + 勾自行選位 → `UTK0205_`，否則 → `UTK0201_001`（電腦配位）；
+  `SHOW_PLACE_MAP` 不含 `<PERFORMANCE_ID>*` → 不劃位的 `UTK0202_`
+- `UTK0201_001`（電腦配位）/ `UTK0202_`（不劃位）**同構**：hidden `H_AMOUNT` 才是精確剩餘、
+  DataGrid 每列一個 `AMOUNT_DDL`，送出是標準 ASP.NET postback。
+  **「下一步」的 `__EVENTTARGET` 兩頁名字不一樣**（`…$A2` vs `…$AddShopingCart2`），
+  所以是從「btn-block 那顆的 `__doPostBack`」抓出來的，不要硬寫
+- `UTK0205_`（自行選位）：座位在 inline `var data = [{row, seats:[[idname,狀態,名稱,顯示字]]}]`，
+  狀態 **1 = 空位**（0=走道 / 2=已售出 / 3=已被選 / 4=已加入訂單）。送單封包逐字照
+  `addShoppingCart()`，**頁面上不存在的 hidden 欄位要送字面的 `undefined`**
+  （jQuery `$(...).val()` 對空集合回 undefined，真瀏覽器送出去就是 `LOGIN_ID=undefined`）
+
+**Rush 模式（Angular）**：`GetBuyData`（埋點，回應沒用）→ `GetIV` → 把訂單物件
+`JSON.stringify` 後 AES-256-CBC 加密 → 直接 GET
+`UTK0206_0.aspx?User_id=…&Buy_DateTime=…&EncryptData=…`。**沒有「送單 API」**，
+購物車頁自己解密建單。key `Q32R68GZIY32WN222W984F9YP625N53Z` 硬寫在 bundle 的
+`environment` 物件裡；`/Vaildate` 寫的那顆驗證 cookie 用固定 IV `2999120110219992`，
+**但那顆只有前端自己在讀，伺服器不看**，我們直送購物車用不到。
+
+**沒有驗證碼，但有預留**：UTK0205 / UTK0201_001 都有 `GOOGLEV3_TOKEN` 欄位，
+實測的活動**都沒載 reCAPTCHA 腳本**（全站 `grecaptcha` 零命中），送空的就過。
+`parsing.needs_recaptcha()` 看的是有沒有載腳本 —— 不能拿欄位存在與否當判準。
+真的有活動打開它時 bot 送不出去，會標成 fatal 直接停，只能退回瀏覽器。
+**也沒有圖形驗證碼**（跟寬宏的 `pic.aspx` 不一樣）。
+
+**Queue-it**：首頁有載 `static.queue-it.net`，`GetGameInfoList` 也有 `PreQueue` 旗標，
+但 **orders 那三頁完全沒有 queue 相關程式碼**，實測 `PreQueue=1` 的活動照樣直接打得進去。
+別當保證 —— 改成伺服器端擋（Queue-it KnownUser）就會整組失效。
+
+**前端那個 `getMD5Token4Buyer()` + `appendToIbonqwareCookie()` 是死程式碼**：
+看起來像送單防護（往 cookie 補 `&datetime=&checksum=`），實際整包 bundle（main + scripts）
+**零呼叫點**。不用實作，也不要因為看到它就以為送單少帶東西。
+
 ## Cookie 來源（兩種）
 
-- `config.COOKIE_SOURCE = "string"` → 直接用 `config.COOKIE` 字串
+- `config.COOKIE_SOURCE = "string"` → 直接用 `config.COOKIE` 字串（**ibon 建議用這個**：它只要 `ibonqware` 一顆，不用開瀏覽器）
 - `config.COOKIE_SOURCE = "userdata"` → bot 用 `config.CHROME_USER_DATA_DIR` 的 Chrome profile 開瀏覽器自己抓 cookie（[browser_login.py](browser_login.py)）；搶到票後 cookie 灌回同一視窗跳結帳頁。**啟用 proxy 時 Chrome 也走同一 proxy**（經 [proxy_bridge.py](tixcraftapi/proxy_bridge.py) 起 localhost forwarder 補 auth header），全程同 IP 避免風控。proxy_url 為空時 Chrome 直連、bridge 不啟動，不影響本機效能
-- `create_profile.py --name 帳號名` 建立 `chrome_profiles/<平台>/<帳號名>/` 專用 profile（一帳號一資料夾，cookie jar 隔離）。**預設每執行一次就換一個 proxy 出口 IP**（sid 加亂數尾巴），卡 reCAPTCHA 就原指令重跑換 IP；`--fixed-ip` 才固定同 name 同 IP。啟動時會打 ipify 印出本次出口 IP。**坑（2026-07-26 實測）：CliProxy 的 sid 只能英數，不能有連字號** —— 帳號字串 `-region-TW-sid-{sid}-t-90` 是用 `-` 分隔 key/value，sid 裡有 `-` 會靜默退回帳號預設 IP（看起來換了其實沒換，舊的 `p-{name}` 就是這樣壞的）。**坑（2026-07 實測）**：有帶 proxy 時先開平台首頁（`PLATFORM_HOME`）暖機、別直衝登入頁——剛換的 proxy IP 直攻 FB/Google OAuth 容易卡 reCAPTCHA（是 proxy IP 風評問題非 bot 偵測，暖機能降低但不保證，本質是對方風控）
+- `create_profile.py --name 帳號名 [--platform tixcraft|kktix|ticketplus|kham|ibon]` 建立 `chrome_profiles/<平台>/<帳號名>/` 專用 profile（一帳號一資料夾，cookie jar 隔離）。**預設每執行一次就換一個 proxy 出口 IP**（sid 加亂數尾巴），卡 reCAPTCHA 就原指令重跑換 IP；`--fixed-ip` 才固定同 name 同 IP。啟動時會打 ipify 印出本次出口 IP。**坑（2026-07-26 實測）：CliProxy 的 sid 只能英數，不能有連字號** —— 帳號字串 `-region-TW-sid-{sid}-t-90` 是用 `-` 分隔 key/value，sid 裡有 `-` 會靜默退回帳號預設 IP（看起來換了其實沒換，舊的 `p-{name}` 就是這樣壞的）。**坑（2026-07 實測）**：有帶 proxy 時先開平台首頁（`PLATFORM_HOME`）暖機、別直衝登入頁——剛換的 proxy IP 直攻 FB/Google OAuth 容易卡 reCAPTCHA（是 proxy IP 風評問題非 bot 偵測，暖機能降低但不保證，本質是對方風控）
 
 ## Config 串接規則（非常重要）
 
@@ -315,6 +434,35 @@ GUI 寫出的 JSON key 必須和 config.py 變數名一字不差：
   - webgui 不存本機客人 DB，`/api/customers` 全是 proxy，帶 `config.LINE_WORKER_ADMIN_KEY` 打 Worker（要跟 Worker 的 `ADMIN_KEY` 一致）。`config.LINE_WORKER_URL` 沒填時客人下拉照常開、只是空的
   - GUI topbar「客人管理」面板增刪；卡片「客人」下拉選 userId 存進 `LINE_USER_ID`（選 (不推播) = 空字串）；`TICKET_FEE` 每人不同、卡片填
 
+## scanner/ 開賣掃描器（唯讀看板，跟搶票流程完全分開）
+
+查「哪些演唱會即將開賣 / 開賣中」用的，**四平台、全部不需要登入、不碰 config、不送單**（拓元開賣時間要在背景開一次瀏覽器過 eps，見下）。
+CLI `python -m scanner`，網頁 `python -m scanner.web` 或雙擊根目錄 `scanner.bat`（127.0.0.1:**7870**，啟動後自動開瀏覽器，`--no-browser` 不開；跟 webgui 的 7860 分開跑）。
+
+- 資料來源：遠大 `mainEvents.json` + `/get?eventId=`（時間精確到分、附 isLottery）／
+  KKTIX `events.json?page=N` + `/g/events/{slug}/base_info`（**開賣時間在票種 `start_at`，UTC 要 +8**）／
+  ibon `api/ActivityInfo/GetIndexData` + `GetDetailData`（**`ActivityTicketSDate` 才是開賣時間，`ActivitySDate` 是演出日**）
+- **拓元開賣時間要過 eps 挑戰，但不用登入**（2026-11-19 實測）：`/activity` 列表頁沒有開賣時間；`detail` 頁有，但被 eps 401 JS 挑戰擋。
+  真瀏覽器跑完挑戰就發 `eps_sid`，**跟登入無關**，拿它給 curl_cffi 就能打任意 detail 頁。
+  [scanner/tixcraft_detail.py](scanner/tixcraft_detail.py) 每次開**用完即刪的空白暫存 profile**，不碰任何搶票帳號。
+  **背景執行**：純 `--headless=new` 會被認出來（UA 帶 `HeadlessChrome`，畫面是封鎖頁）；把 UA 改回 `Chrome` 就過，
+  不行再退「視窗開在螢幕外」。封鎖頁也夠大，`looks_eps()` 判不出來，所以**抽完一律拿 curl 實打一發驗證**。
+  cookie 存 `scanner/.eps_cookie.txt` 跨 process 重用（gitignore、不進朋友版），第一發就被擋才重過挑戰。
+  **eps 擋的是「這個 IP 短時間打了多少 detail」，不是 cookie**（實測：並行 4 條線打 62 頁會被擋；改一秒一發後
+  單輪打到第 20~24 頁一樣被擋，當場換新 cookie 也被擋，冷卻 5~8 分鐘恢復）。所以只補 40 場
+  （`tixcraft.DETAIL_LIMIT`，「最新開賣」→「近期演出」→其餘），**每輪最多打 15 頁**（`_PER_RUN`），
+  其餘靠開賣時間自己的快取 `scanner/.tixcraft_sched.json` 一輪輪接力（**不吃 refresh**，不然每輪只剩 15 場有時間）。
+  中途被擋就停，不換 cookie。
+  這個 IP 通常也是搶票用的，別拿它狂測
+- 快取 [scanner/cache.py](scanner/cache.py) 分兩層 TTL：詳情 6 小時（開賣時間幾乎不變）、清單 30 分鐘。
+  冷掃 ~16s、命中 ~0.4s。網頁「重新整理」= 跳過快取整包重抓
+- 收集 / 過濾 / 分桶都在 [scanner/service.py](scanner/service.py)，CLI 和網頁共用，不要各寫一份
+- **雲端看板（自己人用，手機看）**：[ScannerWorker/](ScannerWorker/) 是獨立的 Cloudflare Worker，**跟客人的 LineBotWorker 分開**。
+  本機 `python -m scanner.publish`（Windows 工作排程每 30 分鐘、pythonw 不跳視窗、輸出寫 `scanner/publish.log`）
+  掃完 POST 上去存 KV，手機開 `<SCANNER_WORKER_URL>/?k=<SCANNER_VIEW_KEY>`。**掃描不能搬上 Worker**（拓元要真瀏覽器過 eps）。
+  上傳的是不篩天數 / 類型的完整一份（每筆帶 `concert` 旗標），篩選全在頁面上做。
+  兩把鑰匙分開：`UPLOAD_KEY` 只在本機，`VIEW_KEY` 分享給自己人。部署 / 排程一鍵：`python ScannerWorker/deploy.py`
+
 ## 其他約束
 
 - **多開隔離**：每個 instance 獨立資料夾 `profiles/acc_{id}/`
@@ -326,6 +474,7 @@ GUI 寫出的 JSON key 必須和 config.py 變數名一字不差：
 
 ## 不要做的事
 
+- **不要拿 `orders.ibon.com.tw` 當輪詢目標**（有 WAF，見 ibon 專節），偵測一律打 `ticket.ibon.com.tw` 的 JSON API
 - **不要加 proxy pool 相關程式碼**，除非我主動給 proxy 來源
 - **不要 mock `load_config_override` 的行為**或用 feature flag 包住它
 - **不要把 `from config import X` 加回來**，即使 IDE 嫌 `config.XXX` 囉嗦
