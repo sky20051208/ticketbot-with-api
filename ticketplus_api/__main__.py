@@ -33,6 +33,7 @@ from ticketplus_api.session import (build_session, describe_token, extract_refre
                                     extract_token, make_keepalive, refresh_access_token,
                                     token_remaining, warmup_queue, warmup_session)
 from ticketplus_api import browser_session as tp_browser
+from ticketplus_api import js_click
 
 # 清票冷卻（對齊拓元 FSM，見 tixcraftapi/runner.py）：
 #   有票就搶永遠不冷卻（第一拍黃金時間）；開賣但售完/送單被搶走 = 5s（拓元 AREA 重入）；
@@ -41,12 +42,23 @@ from ticketplus_api import browser_session as tp_browser
 CLEAR_COOLDOWN = 5.0
 BLOCKED_COOLDOWN = 8.0
 
+# 準點直送的觸發偏移：故意讓「時間到」的觸發點落在 T-0 **之後** 這麼多秒（用負 lead 實作，
+# 見 main_async）。保證送出的 enqueue 表單不會早於伺服器開賣那一刻 —— 早一根寒毛
+# （22:51:59.999xx）會被當「未開賣」空排。實測 NTP 對時不確定約 ±2ms，偏移要大於它才蓋得過；
+# 20ms 相對官方後面的 10s 排隊完全無感，換來「絕不早送」的保險。
+FIRE_ON_TIME_MARGIN = 0.010
+
 # 24h 掛機清票的 token 續命：TicketPlus 的 access_token 只活 60 分鐘，清票迴圈一跑就是
 # 幾小時，不續命的話一到期每發 enqueue/reserve 都被 errCode 103 打回、整場空轉。
 #   TOKEN_REFRESH_LEAD：剩不到這麼多秒就換一張（跟官方前端 `-3e5ms` 一致，留 5 分鐘餘裕）
 #   _TOKEN_CHECK_EVERY：沒必要每輪都解 JWT，隔這麼久檢查一次就夠（有 5 分鐘餘裕接得住）
 TOKEN_REFRESH_LEAD = 300.0
 _TOKEN_CHECK_EVERY = 30.0
+
+# 倒數**剩這麼多秒時**換一張新 token（只換一次）。新 token 又活 60 分，撐過 T-0 綽綽有餘，
+# 所以開賣瞬間手上一定是新鮮 token。這樣使用者提早一兩小時掛著等也不會像 2026-09-30 那樣
+# 拖到 T-0 才發現過期、當場換發卡住送單。
+COUNTDOWN_TOKEN_REFRESH_AT = 600.0
 
 
 def _maybe_refresh_token(session, access_token: str, refresh_token: str,
@@ -134,7 +146,9 @@ async def _resolve_token(event_id: str):
     """
     if config.COOKIE_SOURCE == "userdata":
         browser, tab, token = await tp_browser.open_and_login(
-            config.CHROME_USER_DATA_DIR, event_id, proxy_url=config.CURRENT_PROXY)
+            config.CHROME_USER_DATA_DIR, event_id, proxy_url=config.CURRENT_PROXY,
+            # JS 點擊模式 token 全程交給官網前端續命，外面換會把瀏覽器那顆輪替掉（見 open_and_login）
+            refresh_outside=not getattr(config, "TP_JS_CLICK", False))
         return token, browser, tab
 
     token = extract_token(config.COOKIE)
@@ -415,6 +429,8 @@ def build_plan(session, event_id: str) -> dict | None:
             "amount": amount, "balanced": not strict,
             "matched_keys": matched_keys, "target_price": price_target,
             "prebuilt": prebuilt, "require_full": require_full,
+            "all_area_names": [a.get("name", "") for a in areas],
+            "all_product_names": [str(p.get("name", "")) for p in products],
             "poll_products": [p["productId"] for p in products],
             "poll_areas": [a["ticketAreaId"] for a in areas]}
 
@@ -528,6 +544,28 @@ async def main_async():
     plan = build_plan(session, event_id)
     if not plan:
         return
+
+    # JS 點擊模式：送單交給官網前端（見 js_click.py）。**一定要在下面「啟動先換 token」之前分流**——
+    # refresh_token 是輪替的，我們在外面換一次，瀏覽器手上那顆就作廢，點擊流程會被官網登出。
+    # 這個模式 token 全程留在瀏覽器裡，由官方前端自己續命。
+    if getattr(config, "TP_JS_CLICK", False):
+        if tab is None:
+            print("[JS] ⚠ JS 點擊模式要用瀏覽器登入（COOKIE_SOURCE=userdata），"
+                  "貼 cookie 模式沒有瀏覽器可點 —— 改走 API 模式")
+        else:
+            outcome = await js_click.run(browser, tab, event_id, plan)
+            if outcome.get("ok"):
+                await js_click.finish(outcome["tab"], plan, outcome, event_id)
+            else:
+                print(f"[FAIL] {outcome.get('error')}")
+            print("[DONE] 瀏覽器保持開啟 — 完成後關閉本程式（GUI: STOP）")
+            try:
+                while True:
+                    await asyncio.sleep(3600)
+            except (KeyboardInterrupt, asyncio.CancelledError):
+                pass
+            return
+
     warmup_session(session)
 
     # 偵測打整場的 id（見 build_plan 對 poll_products 的說明），不是只打要買的那幾個
@@ -537,26 +575,66 @@ async def main_async():
                                 float(config.RETRY_INTERVAL or 0.3))
     print(f"[POLL] {poller.describe()}")
 
-    # 準點直送：跳過偵測、第一發直接送第一志願。倒數要用 lead=0（正好準點觸發），
-    # 不能提早 0.4 秒 —— 提早送 enqueue 會落在開賣前、空排出不來。
+    # 準點直送：跳過偵測、第一發直接送第一志願。倒數用**負 lead**（觸發點推到 T-0 之後
+    # FIRE_ON_TIME_MARGIN 秒），既不像 0.4s 提早送落在開賣前空排，也不會卡在 T-0 前那根
+    # 寒毛（59.999xx）—— 保證表單落在開賣後。
     fire_on_time = bool(getattr(config, "FIRE_ON_TIME", False))
     if fire_on_time:
-        _margin = float(getattr(config, "GRAB_DELAY_AFTER_OPEN", 0.0) or 0.0)
-        print("[GRAB] 準點直送模式：倒數 lead=0、第一發跳過偵測直接送第一志願"
-              + ("" if _margin > 0 else
-                 "（⚠ 建議把「開賣後延遲」設 0.2~0.3s 當安全邊際，否則可能早到卡空排）"))
+        print(f"[GRAB] 準點直送模式：觸發點 T+{FIRE_ON_TIME_MARGIN * 1000:.0f}ms"
+              f"（保證表單不早於開賣、不空排）、第一發跳過偵測直接送第一志願")
+
+    # 準點直送要「T-0 一到立刻送第一發」，能在倒數前做完的都挪到這裡：refresh_token 只給
+    # 清票長跑續命用（節流過，前 30s 根本不觸發），先讀好，別讓 userdata 模式那發 CDP
+    # round-trip 擠在 T-0 跟第一發 enqueue 中間。倒數期間 cookie 是靜態的（只有真的換發才
+    # 輪替，那種情況下面 _refresh_token_if_stale 之後會補讀最新的）。
+    if tab is not None:
+        refresh_tok = extract_refresh_token(await tp_browser.read_user_cookie(tab))
+    else:
+        refresh_tok = extract_refresh_token(config.COOKIE)
+
+    # 一進來先**無條件**換一張新 token（不管舊的還剩多久）—— 使用者掛著等之前可能已放很久，
+    # 直接換一張乾淨的活 60 分，起點就新鮮。倒數剩 10 分時會再換一次（見下面 _tick）。
+    if refresh_tok:
+        access, new_refresh = refresh_access_token(session, refresh_tok)
+        if access:
+            token, refresh_tok = access, new_refresh or refresh_tok
+            print(f"[TOKEN] 啟動先換一張新 token（{describe_token(token)}）")
+        else:
+            print("[TOKEN] ⚠ 啟動換發失敗（refresh_token 可能過期），先用現有 token")
+    else:
+        print("[TOKEN] 沒有 refresh_token，跳過啟動換發（手貼 COOKIE 沒帶到？）")
 
     if config.ENABLE_TIME_WATCHER:
-        lead = 0.0 if fire_on_time else 0.4
+        # 準點直送用負 lead → 觸發點落在 T-0 之後 FIRE_ON_TIME_MARGIN 秒（不早於開賣）。
+        lead = -FIRE_ON_TIME_MARGIN if fire_on_time else 0.4
         watcher = TimeWatcher(config.TARGET_START_TIME, config.TIME_WATCH_URL, lead_seconds=lead)
-        print(f"[TIMER] 目標時間: {config.TARGET_START_TIME}（lead {lead}s）")
+        _lead_desc = (f"T+{FIRE_ON_TIME_MARGIN * 1000:.0f}ms 觸發" if fire_on_time
+                      else f"lead {lead}s")
+        print(f"[TIMER] 目標時間: {config.TARGET_START_TIME}（{_lead_desc}）")
         ping = make_keepalive(session, product_ids)
+        # **倒數剩 10 分鐘時再換一張 token**（見 COUNTDOWN_TOKEN_REFRESH_AT）：啟動時已換過
+        # 一張，但使用者常提早一兩小時掛著等，那張活 60 分的可能又老了 —— 剩 10 分時再換一張
+        # 新的（活 60 分），開賣瞬間手上一定新鮮，不會像 2026-09-30 拖到 T-0 才當場換發卡住。
+        # 只換一次；換失敗就下一 tick 再試（到最後 20s 前）。holder 帶回結果。
+        tok = {"access": token, "refresh": refresh_tok, "done": False}
 
         def _tick(remaining: float):
             ping(remaining)             # 主執行緒的連線
             poller.keepalive(remaining)  # 併行偵測那幾條 worker 的連線
+            # 換發是同步 HTTP，最後 20s 不碰，別擠進觸發前的關鍵窗口
+            if not tok["done"] and 20 < remaining <= COUNTDOWN_TOKEN_REFRESH_AT and tok["refresh"]:
+                access, new_refresh = refresh_access_token(session, tok["refresh"])
+                if access:
+                    tok["access"] = access
+                    tok["refresh"] = new_refresh or tok["refresh"]
+                    tok["done"] = True
+                    print(f"[TOKEN] 倒數剩 {remaining / 60:.0f} 分，換一張新 token"
+                          f"（{describe_token(access)}）")
+                else:
+                    print("[TOKEN] ⚠ 換發失敗（refresh_token 可能也過期），下一輪再試")
 
         await watcher.wait_for_open_async(on_tick=_tick)
+        token, refresh_tok = tok["access"], tok["refresh"]
     else:
         print("[TIMER] 定時啟動已關閉，直接開搶")
     # 倒數結束的這一刻 ≈ 開賣。之後每一步（換 token、暖連線、偵測）都算在延遲裡，
@@ -570,7 +648,12 @@ async def main_async():
         print(f"[TIMER] 開賣後刻意延遲 {grab_delay:.1f}s 才送單（GRAB_DELAY_AFTER_OPEN）")
         await asyncio.sleep(grab_delay)
 
+    prev_token = token
     token = await _refresh_token_if_stale(token, tab)
+    if token != prev_token and tab is not None:
+        # 剛換發過（token 快過期才會走到）→ 瀏覽器 cookie 裡的 refresh_token 也輪替了，
+        # 補讀最新一顆。這是罕見路徑，這裡多一發 CDP 無妨（本來就已經為換發打過瀏覽器）。
+        refresh_tok = extract_refresh_token(await tp_browser.read_user_cookie(tab))
     # queue 網域要在 T-0 是熱的，但**倒數期間 make_keepalive 已經一直在暖它**
     # （log 的「[KEEPALIVE] 排隊連線續命」就是）。有倒數還在這裡再暖一發，是站在關鍵
     # 路徑上白花約 156ms（2026-08-17 實測 log 抓到，那發直接把偵測往後推了半個 detect_s）。
@@ -580,13 +663,7 @@ async def main_async():
     if not config.ENABLE_TIME_WATCHER:
         warmup_queue(session)
 
-    # 24h 清票要能自動續命 → 先拿到 refresh_token 交給清票迴圈（迴圈裡輪替，見
-    # _maybe_refresh_token）。userdata 模式從瀏覽器的 user cookie 讀最新的（_refresh_token_
-    # if_stale 若剛換過，寫回的也是這顆）；手貼模式從 config.COOKIE 讀。
-    if tab is not None:
-        refresh_tok = extract_refresh_token(await tp_browser.read_user_cookie(tab))
-    else:
-        refresh_tok = extract_refresh_token(config.COOKIE)
+    # refresh_tok 已在倒數前讀好（見上面），清票迴圈長跑續命用（_maybe_refresh_token 輪替）。
     outcome = poll_and_grab(session, plan, token, poller, opened_at, refresh_tok,
                             direct_first=fire_on_time)
 

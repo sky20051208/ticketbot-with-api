@@ -150,8 +150,15 @@ async def refresh_via_cookie(tab, raw_cookie: str) -> str:
 
 
 async def open_and_login(user_data_dir: str, event_id: str,
-                         proxy_url: str = "", timeout: int = 600):
-    """開 nodriver（用 profile）→ 活動頁 → 等使用者登入。回 (browser, tab, token)。"""
+                         proxy_url: str = "", timeout: int = 600,
+                         refresh_outside: bool = True):
+    """開 nodriver（用 profile）→ 活動頁 → 等使用者登入。回 (browser, tab, token)。
+
+    refresh_outside=False（JS 點擊模式）：token 過期也**不在外面換發**，只要 cookie 裡有
+    refresh_token 就照收 —— 官網前端進購票頁時自己會換（路由守衛看 `expiredTime` cookie，
+    過期就拿 refresh_token 換）。在外面換的話 refresh_token 被輪替掉、而前端不知道（它的
+    `expiredTime` 沒更新），下次它拿作廢那顆去換 → Refresh Failed → 直接登出，點擊流程就死了。
+    2026-12-02 實測踩到：外面換完寫回 cookie 又剛好 CDP 逾時，瀏覽器手上只剩作廢的 token。"""
     browser = await uc.start(headless=False, user_data_dir=user_data_dir or None,
                              browser_args=_browser_args(proxy_url))
     print(f"[LOGIN] nodriver Chrome 已開: {user_data_dir or '(臨時 profile)'}")
@@ -171,6 +178,10 @@ async def open_and_login(user_data_dir: str, event_id: str,
             if remaining is None or remaining >= MIN_TOKEN_LIFE:
                 print(f"[LOGIN] 登入完成，已取得 access_token"
                       f"（{len(token)} 字，{describe_token(token)}）")
+                return browser, tab, token
+            if not refresh_outside and extract_refresh_token(raw):
+                print(f"[LOGIN] token {describe_token(token)}，但有 refresh_token —— "
+                      f"JS 點擊模式不在外面換發，交給官網前端進購票頁時自己換")
                 return browser, tab, token
             # 過期了先別急著叫人重登 —— cookie 裡通常還有一顆 refresh_token，
             # 官方前端自己就是拿它自動續命的。換得到就完全不用麻煩使用者。
