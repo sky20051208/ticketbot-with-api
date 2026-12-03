@@ -53,10 +53,11 @@ def load_config_override():
         print("[CONFIG] 使用預設 config.py")
 
 
-def wait_until_start(target_time_str: str, on_tick=None):
+def wait_until_start(target_time_str: str, lead_seconds: float = 0.7, on_tick=None):
     """精準計時器（網路對時）— TimeWatcher 內部處理 NTP / 拓元 server time。
-    on_tick 每輪倒數在**主執行緒**呼叫一次（用來 ping 主執行緒自己的連線）。"""
-    watcher = TimeWatcher(target_time_str, config.TIME_WATCH_URL, lead_seconds=0.7)
+    on_tick 每輪倒數在**主執行緒**呼叫一次（用來 ping 主執行緒自己的連線）。
+    lead_seconds：提早幾秒觸發（一般模式 0.7 給 poll 抓開賣邊緣的餘裕；準點直送給 0）。"""
+    watcher = TimeWatcher(target_time_str, config.TIME_WATCH_URL, lead_seconds=lead_seconds)
     asyncio.run(watcher.wait_for_open_async(on_tick=on_tick))
 
 
@@ -241,6 +242,19 @@ def main():
     # T-0 就能直接 poll 選區頁；命中的話那份 HTML 直接拿來選區，省掉 AREA 一整發 GET。
     area_hints = prefetch_area_urls(session, config.ACTIVITY_SLUG, config.DATE_KEYWORD)
 
+    # 上次跑學到的東西（場次 URL、各票區的表單結構）；活動對不上會自動回空的。
+    # **先載入** —— 「準點直送」要靠它判斷 T-0 能不能直接 blind-POST（有快取票區表單就能）。
+    cache_file = cache.cache_path(config.BASE_DIR, config.ACC_ID)
+    cached = cache.load(cache_file, config.ACTIVITY_SLUG, config.DATE_KEYWORD,
+                        config.AREA_KEYWORD)
+
+    # 準點直送（FIRE_ON_TIME）：拓元送單那發 POST 要 _csrf（cookie 自算）＋票區代碼＋驗證碼。
+    # 只有**快取裡有這個票區的表單結構**時，代碼才在手上、可以完全跳過偵測 blind-POST。
+    # 冷啟動沒代碼 → 物理上盲送不了，仍要先 AREA→TICKET（那發 AREA GET 本身兼偵測）。
+    can_blind_fire = bool(cached["ticket_url"]
+                          and cached["forms"].get(cached["ticket_url"]))
+    fire_on_time = config.FIRE_ON_TIME and can_blind_fire
+
     # 定時等待（可由 config 關閉，關閉後直接開搶）
     poll_result = None
     if config.ENABLE_TIME_WATCHER:
@@ -252,31 +266,36 @@ def main():
         )
         ka_thread.start()
         print("[KEEPALIVE] 背景 ping 已啟動（含 pool 連線續命）")
+        # 準點直送：lead=0 準點觸發（不再提早 0.7s 空發、少吃 eps 限流）。
+        # 一般模式維持 0.7s 提前量，讓 poll 有餘裕抓開賣邊緣。
+        lead = 0.0 if config.FIRE_ON_TIME else 0.7
         try:
             wait_until_start(
-                config.TARGET_START_TIME,
+                config.TARGET_START_TIME, lead_seconds=lead,
                 on_tick=make_main_thread_keepalive(session, config.ACTIVITY_SLUG),
             )
         finally:
             ka_stop.set()
 
-        # T-0 後高頻 polling 抓開賣瞬間（GAME 頁 + 預測的 area 頁同時偵測）
-        poll_result = poll_until_open(
-            session, config.ACTIVITY_SLUG,
-            build_headers(referer=f"{BASE}/activity/detail/{config.ACTIVITY_SLUG}"),
-            date_keyword=config.DATE_KEYWORD,
-            area_url_hints=area_hints,
-            pool=pool,
-        )
+        if fire_on_time:
+            # T-0 直接送單：跳過偵測那一輪，poll_result 留 None → 下面直接從 TICKET blind-POST 起跑
+            print("[TIMER] 準點直送：有快取票區表單 → 跳過開賣偵測，T-0 直接送單")
+        else:
+            if config.FIRE_ON_TIME:
+                # 想準點直送但沒快取（冷啟動、沒票區代碼）→ 退回偵測，但 AREA GET 已準點發出
+                print("[TIMER] 準點直送已開，但無快取票區表單（冷啟動）→ 準點發 AREA GET 兼偵測")
+            # T-0 後高頻 polling 抓開賣瞬間（GAME 頁 + 預測的 area 頁同時偵測）
+            poll_result = poll_until_open(
+                session, config.ACTIVITY_SLUG,
+                build_headers(referer=f"{BASE}/activity/detail/{config.ACTIVITY_SLUG}"),
+                date_keyword=config.DATE_KEYWORD,
+                area_url_hints=area_hints,
+                pool=pool,
+            )
     else:
         print("[TIMER] 定時啟動已關閉，直接開搶")
 
     # --- 進 FSM ---
-    # 上次跑學到的東西（場次 URL、各票區的表單結構）；活動對不上會自動回空的
-    cache_file = cache.cache_path(config.BASE_DIR, config.ACC_ID)
-    cached = cache.load(cache_file, config.ACTIVITY_SLUG, config.DATE_KEYWORD,
-                        config.AREA_KEYWORD)
-
     # 若 polling 階段已拿到 area_url，把它塞進 ctx 並從 AREA state 開始；否則從 GAME 開始
     ctx = Context(session=session, slug=config.ACTIVITY_SLUG, pool=pool,
                   form_cache=cached["forms"])

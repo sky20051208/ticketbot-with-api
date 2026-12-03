@@ -23,6 +23,7 @@ FILES = [
     "proxy_pool.py",
     "requirements.txt",
     "run_webgui.py",
+    "scanner.bat",      # 開賣看板啟動檔（雙擊 → 自動開 http://127.0.0.1:7870）
     "setup.bat",
     "start.bat",
     "timeWatcher.py",
@@ -38,6 +39,11 @@ FILES = [
 DIRS = [
     "tixcraftapi",      # 拓元整套（含 state.py / runner.py FSM / alerts.py）
     "kktix_api",        # KKTIX 整套（nodriver 登入 + 頁內 fetch 搶票）
+    "ticketplus_api",   # 遠大 TicketPlus 整套（全 JSON API + crypto.py）
+    "kham_api",         # 寬宏整套（ASP.NET 頁內 fetch，驗證碼走 ddddocr + 限制字元集）
+    "ibon_api",         # ibon 整套（ticket API 偵測 + orders UTK02 送單 + Rush AES）
+    "scanner",          # 開賣掃描器網站（python -m scanner.web，127.0.0.1:7870）
+    "remote_login",     # 遠端登入閘道（webgui/server.py 直接 import，不含會啟動失敗）
     "webgui/static",
     "sounds",           # 音效檔（朋友放自己的 403.wav / checkout.wav 進來）
     "LineBot",          # 本機推播（line_push.py）+ rich menu 設定（setup_richmenu.py）
@@ -47,11 +53,15 @@ DIRS = [
 # 不共用帳號機密的資料夾/檔案（node_modules 是 npm 產物、.wrangler 是本機部署快取，
 # 兩個都不是原始碼，朋友要用 LineBotWorker 自己 npm install 即可重新生成）
 EXCLUDE_NAMES = {"__pycache__", ".pyc", "node_modules", ".wrangler"}
+# 個別排除的檔名（本機暫存 / 本機開發密鑰，不該進發佈包）
+EXCLUDE_FILES = {".cache.json", ".eps_cookie.txt", ".tixcraft_sched.json", ".dev.vars", ".DS_Store", "Thumbs.db"}
 
 
 def _should_skip(p: Path) -> bool:
     parts = p.parts
-    return any(seg in EXCLUDE_NAMES or seg.endswith(".pyc") for seg in parts)
+    if any(seg in EXCLUDE_NAMES or seg.endswith(".pyc") for seg in parts):
+        return True
+    return p.name in EXCLUDE_FILES
 
 
 def main():

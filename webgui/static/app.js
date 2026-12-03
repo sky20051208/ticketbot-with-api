@@ -1,7 +1,7 @@
 const $  = (sel, root=document) => root.querySelector(sel);
 const $$ = (sel, root=document) => Array.from(root.querySelectorAll(sel));
 
-const PLATFORMS  = ["TIXCRAFT", "KKTIX", "TICKETPLUS", "KHAM"];
+const PLATFORMS  = ["TIXCRAFT", "KKTIX", "TICKETPLUS", "KHAM", "IBON"];
 const AREA_MODES = ["關鍵字優先", "由上而下", "由下而上", "隨機"];
 const CLEAR_MODES = ["寬鬆", "嚴格"];
 const MANUAL_COOKIE = "(手貼COOKIE)";
@@ -157,6 +157,7 @@ function renderCard(item) {
   bindCheck (card, ".f-proxy",    cfg.ENABLE_PROXY_POOL);
   bindCheck (card, ".f-requirefull", cfg.REQUIRE_FULL_AMOUNT);
   bindCheck (card, ".f-fireontime", cfg.FIRE_ON_TIME);
+  bindCheck (card, ".f-tpjsclick", cfg.TP_JS_CLICK);
   // 出口 IP：值存空字串代表「走主 IP」，但下拉不能有空白選項，所以用一個顯示用的
   // 標籤代表它（readCardConfig 再轉回空字串）。機器上沒掛次要 IP 時就只有這一個選項。
   bindSelect(card, ".f-bindip", LOCAL_IPS,
@@ -263,6 +264,7 @@ function readCardConfig(card) {
     REQUIRE_FULL_AMOUNT:     card.querySelector(".f-requirefull").checked,
     GRAB_DELAY_AFTER_OPEN:   parseFloat(card.querySelector(".f-grabdelay").value) || 0,
     FIRE_ON_TIME:            card.querySelector(".f-fireontime").checked,
+    TP_JS_CLICK:             card.querySelector(".f-tpjsclick").checked,
     LOCAL_BIND_IP:           _bindIpValue(card),
     LINE_USER_ID:            card.querySelector(".f-lineuser").value,
     TICKET_FEE:              card.querySelector(".f-fee").value,

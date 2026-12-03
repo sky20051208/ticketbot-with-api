@@ -46,7 +46,7 @@ ERR_MESSAGES = {
     "114": "購票逾時",
     "115": "票種已售完或超過購票上限（官方會踢回活動頁）",
     "116": "座位已售完／無連續座位",
-    "121": "票況已變（前端自己產的碼，不是伺服器回的）",
+    "121": "票況已變（排隊那 10 秒內這個票種被買走了）",
     "124": "專屬代碼錯誤／問答題答錯（PRESALE_CODE 填錯）",
     "125": "專屬代碼已被使用過，要換一組新的",
     "135": "圖形驗證碼驗證失敗",
@@ -69,6 +69,15 @@ CODE_ERR_CODES = {"124", "125", "135", "136"}
 
 # 排隊中 —— 不是錯誤，log 要顯示成「排隊中」而不是一串 errCode
 QUEUE_WAIT_CODES = {"137"}
+
+# 網路層（timeout / 連線被重置）一律當 errCode 999 重試，**絕不讓例外炸掉整支 bot**
+# （2026-09 準點直送第一發 enqueue 逾時 20s，CurlError 一路炸到 main 直接掛掉）。
+#   ENQUEUE_TIMEOUT：enqueue 正常 RTT ~100ms（T-0 塞車頂多 ~130ms），5s 還沒回八成是
+#     連線掛了 → 短 timeout 快速失敗重排，別卡在單一發上白等 20s 丟掉黃金窗口。
+#   reserve 相反：伺服器端配位寫訂單實測要 2s+，維持 _post 預設的長 timeout。
+#   NETWORK_RETRY_WAIT：網路失敗後等一下再重排（讓 curl 丟掉壞連線、重建一條新的）。
+ENQUEUE_TIMEOUT = 5.0
+NETWORK_RETRY_WAIT = 0.5
 
 # 這些碼呼叫端會自己印一行看得懂的訊息（含 RTT），_post 就不要再印技術行洗版
 _QUIET_CODES = QUEUE_WAIT_CODES | {"00"}
@@ -93,7 +102,15 @@ def _post(session: cf_requests.Session, url: str, payload: dict, token: str,
     """回 (status, data, rtt_ms)。errCode 137（排隊中）不在這裡印 —— 那不是錯誤，
     交給呼叫端印一行看得懂的「排隊中」，不要用技術性錯誤訊息嚇人。"""
     t0 = time.perf_counter()
-    res = session.post(url, json=payload, headers=build_headers(token), timeout=timeout)
+    try:
+        res = session.post(url, json=payload, headers=build_headers(token), timeout=timeout)
+    except Exception as e:
+        # 網路/連線層掛了（timeout、連線被重置…）→ 當成前端 axios catch 的 errCode 999
+        # 交給呼叫端重試。**這裡一定要接住** —— 讓 CurlError 往上傳會炸穿整支 bot。
+        rtt = (time.perf_counter() - t0) * 1000
+        exc = type(e).__name__
+        print(f"[{label}] ⚠ 網路層失敗（{exc}），當 errCode 999 重試 — {rtt:.0f}ms")
+        return 0, {"errCode": "999", "errMsg": f"{exc}: {e}"[:120]}, rtt
     rtt = (time.perf_counter() - t0) * 1000
     try:
         data = res.json()
@@ -107,8 +124,11 @@ def _post(session: cf_requests.Session, url: str, payload: dict, token: str,
 
 
 def enqueue(session: cf_requests.Session, payload: dict, token: str,
-            max_wait: float = 300.0, default_wait: float = 15.0) -> dict:
+            default_wait: float = 15.0) -> dict:
     """排隊直到拿到 uuid。回 {"uuid": …} / {"currentReservedOrderId": …} / {"error": …}。
+
+    **沒有排隊逾時**：只在「拿到 uuid / 致命錯誤 / 使用者 STOP」才停 —— 對齊清票原則
+    （見 __main__ 清票節奏），中途放棄等於把排到一半的位置整個讓掉。
 
     errCode 不是 "00" 時：
       waitSecond → 官方叫我們等 N 秒再排（照做，硬打只會被推更後面）
@@ -122,11 +142,11 @@ def enqueue(session: cf_requests.Session, payload: dict, token: str,
     白白讓掉一張票。
     """
     started = time.monotonic()
-    deadline = started + max_wait
     attempt = 0
-    while time.monotonic() < deadline:
+    while True:
         attempt += 1
-        status, data, rtt = _post(session, f"{QUEUE_API}/enqueue", payload, token, "ENQUEUE")
+        status, data, rtt = _post(session, f"{QUEUE_API}/enqueue", payload, token,
+                                   "ENQUEUE", timeout=ENQUEUE_TIMEOUT)
         waited = time.monotonic() - started
         if data.get("errCode") == "00":
             if data.get("currentReservedOrderId"):
@@ -150,19 +170,26 @@ def enqueue(session: cf_requests.Session, payload: dict, token: str,
             print(f"[ENQUEUE] ⏳ 排隊中… 官方沒給秒數，比照前端 defaultWaitSec 等 "
                   f"{default_wait:.0f}s（第 {attempt} 次，已排 {waited:.1f}s）")
             time.sleep(default_wait)
+        elif str(data.get("errCode")) == "999":
+            # 網路層失敗（_post 逾時 / 連線掛了）→ 短暫等一下重排（讓 curl 換一條新連線），
+            # 別當沒票放棄（沒有時間上限，靠 STOP 停）。
+            print(f"[ENQUEUE] ⚠ 網路層失敗，{NETWORK_RETRY_WAIT}s 後重排"
+                  f"（第 {attempt} 次，已排 {waited:.1f}s）")
+            time.sleep(NETWORK_RETRY_WAIT)
         else:
             return {"error": f"errCode={data.get('errCode')} {describe(data.get('errCode'))}"}
-    return {"error": f"排隊超過 {max_wait}s 未輪到"}
 
 
 def reserve(session: cf_requests.Session, payload: dict, uuid: str, token: str,
-            max_wait: float = 180.0, default_wait: float = 15.0) -> dict:
-    """用 uuid 換 orderId。回 {"orderId": …, "raw": data} 或 {"error": …}。"""
+            default_wait: float = 15.0) -> dict:
+    """用 uuid 換 orderId。回 {"orderId": …, "raw": data} / {"requeue": True} / {"error": …}。
+
+    **沒有換單逾時**：只在「拿到 orderId / 致命錯誤 / 要重新排隊(requeue) / 使用者 STOP」
+    才停。網路/暫時性錯誤一律重試，不因時間到而放棄手上的 uuid。"""
     body = {**payload, "uuid": uuid}
     started = time.monotonic()
-    deadline = started + max_wait
     attempt = 0
-    while time.monotonic() < deadline:
+    while True:
         attempt += 1
         status, data, rtt = _post(session, f"{TICKET_API}/reserve", body, token, "RESERVE")
         if data.get("orderId"):
@@ -194,7 +221,6 @@ def reserve(session: cf_requests.Session, payload: dict, uuid: str, token: str,
             continue
         return {"error": f"errCode={code} {describe(code)}",
                 "soldout": code in SOLDOUT_ERR_CODES}
-    return {"error": f"reserve 超過 {max_wait}s 未成功"}
 
 
 def grab(session: cf_requests.Session, payload: dict, token: str,

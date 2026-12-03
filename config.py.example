@@ -7,7 +7,8 @@
 import os
 
 # --- 平台選擇 ---
-# "TIXCRAFT" = 拓元售票 | "KKTIX" = KKTIX
+# "TIXCRAFT" = 拓元售票 | "KKTIX" = KKTIX | "TICKETPLUS" = 遠大 TicketPlus
+# "KHAM" = 寬宏 | "IBON" = ibon 售票系統
 PLATFORM = "TIXCRAFT"
 
 # --- 帳號 ---
@@ -27,7 +28,8 @@ AREA_AUTO_SELECT_MODE = "關鍵字優先"  # 選位策略: 關鍵字優先 / 由
 CLEAR_MODE = "寬鬆"               # 清票模式: 嚴格(只買關鍵字命中的) / 寬鬆(位置與剩餘量取平衡)
 REQUIRE_FULL_AMOUNT = False      # True = 剩餘量 < TICKET_AMOUNT 的票種直接跳過(不買少一點)
 GRAB_DELAY_AFTER_OPEN = 0.0      # 遠大專用：開賣後延遲幾秒才送單(避開開賣瞬間的 CDN 舊快取/空排)；0=不延遲
-FIRE_ON_TIME = False             # 遠大專用：準點直送(倒數 lead=0、第一發跳過偵測直接送第一志願)，省掉偵測 RTT；沒中才退回偵測清票
+FIRE_ON_TIME = False             # 準點直送(倒數 lead=0、跳過開賣偵測直接送單)。遠大=第一發直送第一志願；拓元=有快取票區表單才能盲送 POST(冷啟動仍走 AREA GET 兼偵測)。沒中退回偵測清票
+TP_JS_CLICK = False              # 遠大專用：JS 點擊模式(nodriver 在官網購票頁按按鈕，送單交給官網前端)。要 COOKIE_SOURCE=userdata；排隊 10s / 121 跟 API 模式一樣會遇到
 EXCLUDE_AREA_KEYWORD = "輪椅;身障;身心;障礙;Restricted View;燈柱遮蔽;視線不完整;身障票"
 DATE_KEYWORD = ""                # 場次日期篩選（空字串 = 選第一場）
 PRESALE_CODE = ""                # 會員碼 / presale code（空字串 = 不使用，頁面有答案會自動抓）
@@ -69,6 +71,12 @@ PAYMENT_INFO = "銀行代碼：\n帳號："  # 匯款資訊（訊息裡原樣顯
 LINE_WORKER_URL = ""             # 部署後填，例如 "https://linebot-ticket.xxx.workers.dev"
 LINE_WORKER_ADMIN_KEY = ""       # 建議用 `python -c "import secrets; print(secrets.token_urlsafe(32))"` 生一組
 
+# ── 自己人用的開賣看板（ScannerWorker/，跟客人的 LINE Worker 分開）──
+# python -m scanner.publish 掃完上傳到這裡；看板網址 = SCANNER_WORKER_URL/?k=<SCANNER_VIEW_KEY>
+SCANNER_WORKER_URL = ""         # 部署後填，例如 "https://scanner-board.xxx.workers.dev"
+SCANNER_UPLOAD_KEY = ""         # 上傳用（只有本機知道），跟 Worker 的 UPLOAD_KEY 一致
+SCANNER_VIEW_KEY = ""           # 看板用（分享給自己人），跟 Worker 的 VIEW_KEY 一致
+
 # --- Proxy Pool (CliProxy 住宅 IP) ---
 ENABLE_PROXY_POOL = False                        # 是否啟用 CliProxy（每個 instance 獨立 IP）
 CLIPROXY_HOST = ""                               # 例 "sg2.cliproxy.io"
@@ -83,7 +91,7 @@ CURRENT_PROXY = ""                               # 執行期由 proxy_pool.acqui
 # 不用 proxy 換 IP，改成一台機器掛多顆公網 IP，每個 instance 綁一顆自己的次要私有 IP。
 # 填 OCI VNIC 上的**次要私有 IP**（例 "10.0.0.88"），空字串 = 走預設路由（主 IP）。
 # curl_cffi 和 Chrome 都會綁這顆 —— 兩邊必須一致，因為 eps_sid 綁發放時的出口 IP。
-# 機器上要先掛好：rotate_ips.py --sync-os（開機由 systemd 自動跑）
+# 機器上要先掛好：deploy/rotate_ips.py --sync-os（開機由 systemd 自動跑）
 LOCAL_BIND_IP = ""
 
 # --- 系統路徑 ---

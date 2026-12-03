@@ -128,6 +128,15 @@ def find_ticket_codes(payload: dict) -> list[str]:
 
 # ---------- area 頁 ----------
 
+def parse_area_remaining(area_text: str) -> int | None:
+    """從區域文字（parse_area_availables 回傳的第二欄）抽「剩餘 N」的張數。
+    回 int = 明確剩餘張數；回 None = 沒有數字（熱賣中 / 尚有餘票 / 格式不明）——
+    當作「充足」不過濾掉，只有拿得到確切數字時才拿來跟需求量比。"""
+    t = area_text.replace("&nbsp;", " ").replace(" ", " ")
+    m = re.search(r'剩餘\s*(\d+)', t)
+    return int(m.group(1)) if m else None
+
+
 def parse_area_availables(html: str) -> list[tuple[str, str, str]] | None:
     """從 area 頁抽可購買區域 [(area_id, 區名文字, ticket_url), ...]。
 

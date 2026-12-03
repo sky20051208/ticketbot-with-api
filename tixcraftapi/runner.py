@@ -85,7 +85,9 @@ def _h_area(ctx: Context) -> Optional[str]:
                        area_keyword=config.AREA_KEYWORD,
                        exclude_keyword=config.EXCLUDE_AREA_KEYWORD,
                        strategy=config.AREA_AUTO_SELECT_MODE,
-                       prefetched_html=prefetched)
+                       prefetched_html=prefetched,
+                       ticket_amount=config.TICKET_AMOUNT,
+                       require_full=config.REQUIRE_FULL_AMOUNT)
 
 
 def _h_verify(ctx: Context) -> Optional[str]:
