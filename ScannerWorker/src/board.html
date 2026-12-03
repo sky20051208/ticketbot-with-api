@@ -1,0 +1,351 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex">
+<title>開賣看板</title>
+<style>
+/* 跟本機版（scanner/static/index.html）同一套色票；這版是手機優先 */
+:root{
+  --stone-light:#a4a4a4; --stone-mid:#828282; --stone-dark:#5c5c5c;
+  --stone-shadow:#1c1c1c; --bevel-dark:#3f3f3f; --bevel-light:#6f6f6f;
+  --grass:#5fa734; --grass-hi:#7fbf54; --dirt:#8b6f47;
+  --diamond:#5dc9c9; --redstone:#c92e2e; --gold:#ffaa00; --mc-yellow:#ffdb28;
+  --text:#fff; --text-dim:#a0a0a0;
+}
+*{box-sizing:border-box;}
+html,body{
+  margin:0;padding:0;color:var(--text);
+  font-family:system-ui,-apple-system,"PingFang TC","Microsoft JhengHei",sans-serif;
+  background:#2a2a2a;min-height:100vh;-webkit-text-size-adjust:100%;
+}
+a{color:inherit;text-decoration:none;}
+
+.topbar{
+  display:flex;align-items:center;gap:12px;padding:10px 16px;
+  border-bottom:3px solid var(--stone-shadow);
+  background:linear-gradient(180deg,var(--grass) 0%,var(--grass) 35%,var(--dirt) 40%,var(--dirt) 100%);
+  position:sticky;top:0;z-index:10;
+}
+.title{font-size:19px;font-weight:bold;letter-spacing:2px;text-shadow:2px 2px 0 #1c1c1c;}
+.subtitle{font-size:11px;color:#eee;text-shadow:1px 1px 0 #1c1c1c;}
+.spacer{flex:1;}
+.meta{font-size:12px;text-align:right;line-height:1.5;text-shadow:1px 1px 0 #1c1c1c;}
+.meta .stale{color:#ffb0b0;font-weight:bold;}
+
+.filters{
+  display:flex;align-items:center;gap:8px;padding:10px 16px;flex-wrap:wrap;
+  background:#2f2f2f;border-bottom:2px solid var(--stone-shadow);
+}
+.fld{
+  font:inherit;font-size:14px;color:#fff;background:#1f1f1f;padding:7px 10px;
+  border:2px solid var(--stone-shadow);border-top-color:var(--bevel-dark);
+  border-left-color:var(--bevel-dark);outline:none;border-radius:0;
+}
+.fld:focus{border-color:var(--diamond);}
+#q{flex:1 1 200px;min-width:0;}
+.chips{display:flex;gap:6px;flex-wrap:wrap;}
+.chip{
+  font-size:13px;padding:6px 11px;cursor:pointer;user-select:none;-webkit-user-select:none;
+  border:2px solid var(--stone-shadow);background:#1f1f1f;color:var(--text-dim);
+}
+.chip.on{color:#fff;}
+.chip[data-p="tixcraft"].on{background:#8a5c00;border-color:var(--gold);}
+.chip[data-p="ticketplus"].on{background:#1f6b6b;border-color:var(--diamond);}
+.chip[data-p="kktix"].on{background:#3d7325;border-color:var(--grass-hi);}
+.chip[data-p="ibon"].on{background:#8a2020;border-color:#e06060;}
+.chip.toggle.on{background:#3d7325;border-color:var(--grass-hi);}
+.chip.stype[data-s="會員購"].on{background:#5a3d00;border-color:var(--gold);}
+.chip.stype[data-s="公售"].on{background:#1f6b6b;border-color:var(--diamond);}
+
+main{padding:14px 16px 60px;}
+.section{margin-bottom:24px;}
+.section-head{
+  display:flex;align-items:baseline;gap:10px;flex-wrap:wrap;margin-bottom:8px;
+  padding:8px 12px;background:#242424;border-left:6px solid var(--diamond);
+}
+.section-head .n{font-size:16px;font-weight:bold;letter-spacing:1px;}
+.section-head .hint{font-size:12px;color:var(--text-dim);}
+#sec-upcoming .section-head{border-left-color:var(--gold);}
+#sec-onsale .section-head{border-left-color:var(--grass-hi);}
+#sec-undated .section-head{border-left-color:var(--stone-light);}
+
+.row{
+  display:grid;grid-template-columns:128px 84px 1fr;gap:12px;align-items:start;
+  padding:10px 12px;margin-bottom:6px;background:#333;
+  border:2px solid var(--stone-shadow);border-top-color:var(--bevel-dark);
+  border-left-color:var(--bevel-dark);
+}
+.row.soon{border-left:6px solid var(--gold);background:#3a3020;}
+.when{font-size:14px;font-weight:bold;color:var(--mc-yellow);line-height:1.45;}
+.when .cd{display:block;font-size:12px;color:var(--gold);font-weight:normal;}
+.when .none{color:var(--text-dim);font-weight:normal;}
+.plat{font-size:12px;font-weight:bold;text-align:center;padding:3px 0;border:2px solid var(--stone-shadow);}
+.plat.tixcraft{background:#8a5c00;} .plat.ticketplus{background:#1f6b6b;}
+.plat.kktix{background:#3d7325;} .plat.ibon{background:#8a2020;}
+.body .name{font-size:15px;font-weight:bold;line-height:1.45;word-break:break-word;}
+.body .name:active,.body .name:hover{color:var(--diamond);}
+.body .sub{font-size:12px;color:var(--text-dim);margin-top:4px;line-height:1.7;}
+.tag{
+  display:inline-block;font-size:11px;padding:1px 6px;margin:0 5px 3px 0;
+  background:#1f1f1f;border:1px solid var(--stone-dark);color:#ddd;
+}
+.tag.warn{background:#5c1d1d;border-color:var(--redstone);color:#ffb0b0;}
+.tag.member{background:#5a3d00;border-color:var(--gold);color:var(--mc-yellow);font-weight:bold;}
+.tag.public{background:#173f3f;border-color:#2f8f8f;color:#9fe0e0;}
+.empty{padding:14px;color:var(--text-dim);font-size:14px;}
+.notice{margin:12px 16px 0;padding:10px 14px;background:#5a3d00;border:2px solid var(--gold);
+  color:var(--mc-yellow);font-size:13px;line-height:1.6;}
+
+#gate{max-width:420px;margin:60px auto;padding:20px 16px;display:none;}
+#gate.on{display:block;}
+#gate p{color:var(--text-dim);font-size:14px;line-height:1.7;}
+#gate .fld{width:100%;margin:10px 0;}
+.btn{font:inherit;font-size:15px;font-weight:bold;color:#fff;cursor:pointer;width:100%;
+  padding:10px;border:2px solid var(--stone-shadow);background:var(--grass);}
+
+/* ── 手機：一筆一張卡，時間 + 平台在上、標題整行 ── */
+@media (max-width: 640px){
+  .topbar{padding:8px 12px;}
+  .title{font-size:17px;}
+  .subtitle{display:none;}
+  .filters{padding:8px 12px;gap:6px;}
+  #q{flex-basis:100%;}
+  .chips{width:100%;}
+  .chip{flex:0 0 auto;padding:6px 10px;}
+  main{padding:10px 10px 60px;}
+  .row{grid-template-columns:1fr auto;gap:6px 10px;padding:10px;}
+  .when{grid-column:1;display:flex;align-items:baseline;gap:8px;flex-wrap:wrap;}
+  .when .cd{display:inline;}
+  .plat{grid-column:2;padding:2px 8px;}
+  .body{grid-column:1 / -1;}
+}
+</style>
+</head>
+<body>
+
+<header class="topbar">
+  <div>
+    <div class="title">開賣看板</div>
+    <div class="subtitle">拓元 · 遠大 · KKTIX · ibon</div>
+  </div>
+  <div class="spacer"></div>
+  <div class="meta" id="meta">載入中…</div>
+</header>
+
+<div id="gate">
+  <p>這個看板只給自己人看。請貼上看板密碼（網址裡 <code>?k=</code> 後面那段），之後這支手機會記住。</p>
+  <input class="fld" id="gate-key" type="password" autocomplete="off" placeholder="看板密碼">
+  <button class="btn" id="gate-go">進入</button>
+</div>
+
+<div id="app" hidden>
+  <div class="filters">
+    <input class="fld" id="q" type="search" placeholder="搜尋活動 / 場地…">
+    <div class="chips">
+      <span class="chip on" data-p="tixcraft">拓元</span>
+      <span class="chip on" data-p="ticketplus">遠大</span>
+      <span class="chip on" data-p="kktix">KKTIX</span>
+      <span class="chip on" data-p="ibon">ibon</span>
+      <span class="chip stype on" data-s="公售">公售</span>
+      <span class="chip stype on" data-s="會員購">會員購</span>
+      <span class="chip toggle on" id="chip-concert">只看演唱會</span>
+    </div>
+    <select class="fld" id="days">
+      <option value="3">即將開賣：3 天內</option>
+      <option value="7">即將開賣：7 天內</option>
+      <option value="14" selected>即將開賣：14 天內</option>
+      <option value="30">即將開賣：30 天內</option>
+      <option value="0">即將開賣：不限</option>
+    </select>
+  </div>
+
+  <div id="notice" class="notice" hidden></div>
+
+  <main>
+    <section class="section" id="sec-upcoming">
+      <div class="section-head"><span class="n">即將開賣</span><span class="hint" id="h-upcoming"></span></div>
+      <div class="list"></div>
+    </section>
+    <section class="section" id="sec-onsale">
+      <div class="section-head"><span class="n">開賣中</span><span class="hint" id="h-onsale"></span></div>
+      <div class="list"></div>
+    </section>
+    <section class="section" id="sec-undated">
+      <div class="section-head"><span class="n">開賣時間查不到</span><span class="hint" id="h-undated"></span>
+        <span class="hint">拓元只補最新 40 場的開賣時間（每輪 15 場慢慢補），其餘點進去看</span></div>
+      <div class="list"></div>
+    </section>
+  </main>
+</div>
+
+<script>
+const PREF_KEY = "board-prefs", KEY_KEY = "board-key";
+const STALE_MIN = 90;          // 排程每 30 分鐘一次，超過 90 分鐘沒更新 = 電腦關了或排程壞了
+let DATA = null;
+let memKey = "";        // localStorage 被擋（無痕 / 隱私模式）時的備援，只活在這個分頁
+let prefs = loadPrefs();
+
+function store(k, v){ try{ v == null ? localStorage.removeItem(k) : localStorage.setItem(k, v); }catch(e){} }
+function read(k){ try{ return localStorage.getItem(k); }catch(e){ return null; } }
+function loadPrefs(){
+  const def = {platforms:["tixcraft","ticketplus","kktix","ibon"], saleTypes:["公售","會員購"],
+               days:14, concert:true, q:""};
+  try{ return Object.assign(def, JSON.parse(read(PREF_KEY) || "{}")); }catch(e){ return def; }
+}
+function savePrefs(){ store(PREF_KEY, JSON.stringify(prefs)); }
+
+// 伺服器給的是台北時間、沒有時區標記 → 一律補 +08:00，人在國外看倒數也對
+function tw(iso){
+  if(!iso) return null;
+  return new Date(/[zZ]|[+-]\d\d:?\d\d$/.test(iso) ? iso : iso + "+08:00");
+}
+function fmtWhen(iso){
+  const d = tw(iso); if(!d) return null;
+  const t = new Date(d.getTime() + 8*3600e3);             // 用 UTC 欄位讀台北時間
+  const p = n => String(n).padStart(2,"0");
+  return `${p(t.getUTCMonth()+1)}/${p(t.getUTCDate())} ${p(t.getUTCHours())}:${p(t.getUTCMinutes())}`;
+}
+function countdown(iso){
+  const d = tw(iso); if(!d) return "";
+  const diff = d - new Date(); if(diff <= 0) return "";
+  const m = Math.floor(diff/60000), dd = Math.floor(m/1440), h = Math.floor((m%1440)/60);
+  if(dd) return `還有 ${dd} 天 ${h} 小時`;
+  if(h) return `還有 ${h} 小時 ${m%60} 分`;
+  return `還有 ${m} 分`;
+}
+function esc(s){
+  return String(s==null?"":s).replace(/[&<>"']/g, c=>(
+    {"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+}
+
+function rowHTML(ev){
+  const when = fmtWhen(ev.sale_start), cd = countdown(ev.sale_start);
+  const soon = cd && (tw(ev.sale_start) - new Date()) < 86400e3;
+  const sub = [];
+  if(ev.show_date) sub.push("演出 " + ev.show_date);
+  if(ev.venue) sub.push(ev.venue);
+  if(ev.price) sub.push("$" + ev.price);
+  if(ev.sale_end) sub.push("售票至 " + fmtWhen(ev.sale_end));
+  const tags = (ev.flags||[]).map(f=>`<span class="tag${/抽選|驗證碼|未公開/.test(f)?" warn":""}">${esc(f)}</span>`).join("");
+  const stype = ev.sale_type
+    ? `<span class="tag ${ev.sale_type==="會員購"?"member":"public"}">${esc(ev.sale_type)}</span>` : "";
+  return `<div class="row${soon?" soon":""}" data-start="${esc(ev.sale_start||"")}">
+    <div class="when">${when ? esc(when) : '<span class="none">時間未知</span>'}<span class="cd">${esc(cd)}</span></div>
+    <div class="plat ${esc(ev.platform)}">${esc(ev.platform_name)}</div>
+    <div class="body">
+      <a class="name" href="${esc(ev.url)}" target="_blank" rel="noopener">${esc(ev.title)}</a>
+      <div class="sub">${stype}${tags}${esc(sub.join("　｜　"))}</div>
+    </div>
+  </div>`;
+}
+
+function visible(key){
+  const q = (prefs.q||"").trim().toLowerCase();
+  const types = prefs.saleTypes || ["公售","會員購"];
+  const horizon = prefs.days ? Date.now() + prefs.days*86400e3 : Infinity;
+  return (DATA[key]||[]).filter(ev=>{
+    if(!prefs.platforms.includes(ev.platform)) return false;
+    if(!types.includes(ev.sale_type || "公售")) return false;
+    if(prefs.concert && ev.concert === false) return false;
+    if(key === "upcoming" && ev.sale_start && tw(ev.sale_start) > horizon) return false;
+    if(q && !(ev.title+" "+(ev.venue||"")).toLowerCase().includes(q)) return false;
+    return true;
+  });
+}
+
+function render(){
+  if(!DATA) return;
+  for(const key of ["upcoming","onsale","undated"]){
+    const rows = visible(key);
+    document.querySelector(`#sec-${key} .list`).innerHTML =
+      rows.length ? rows.map(rowHTML).join("") : '<div class="empty">（無符合的活動）</div>';
+    document.getElementById("h-"+key).textContent = `${rows.length} 場`;
+  }
+  renderMeta();
+}
+
+function renderMeta(){
+  if(!DATA) return;
+  const at = tw(DATA.generated_at);
+  const mins = at ? Math.floor((Date.now() - at) / 60000) : null;
+  const ago = mins == null ? "" : mins < 1 ? "剛剛" : mins < 60 ? `${mins} 分鐘前`
+            : mins < 1440 ? `${Math.floor(mins/60)} 小時前` : `${Math.floor(mins/1440)} 天前`;
+  const errs = Object.entries(DATA.platforms||{}).filter(([,v])=>v.error).map(([k])=>k);
+  document.getElementById("meta").innerHTML =
+    `<span class="${mins > STALE_MIN ? "stale" : ""}">更新於 ${esc(fmtWhen(DATA.generated_at)||"?")}（${ago}）</span>`
+    + (errs.length ? `<br><span class="stale">失敗：${esc(errs.join(", "))}</span>` : "");
+}
+
+function tick(){
+  document.querySelectorAll(".row").forEach(row=>{
+    const iso = row.dataset.start; if(!iso) return;
+    const cd = countdown(iso);
+    const el = row.querySelector(".cd"); if(el) el.textContent = cd;
+    row.classList.toggle("soon", !!cd && (tw(iso) - new Date()) < 86400e3);
+  });
+  renderMeta();
+}
+
+function showGate(msg){
+  document.getElementById("app").hidden = true;
+  document.getElementById("gate").classList.add("on");
+  document.getElementById("meta").textContent = msg || "";
+}
+
+async function load(){
+  const key = read(KEY_KEY) || memKey;
+  if(!key){ showGate(); return; }
+  try{
+    const res = await fetch("/api/board?k=" + encodeURIComponent(key), {cache:"no-store"});
+    if(res.status === 401){ store(KEY_KEY, null); memKey = ""; showGate("密碼不對"); return; }
+    if(res.status === 404){ document.getElementById("meta").textContent = "還沒有資料（本機還沒上傳過）"; return; }
+    if(!res.ok) throw new Error("HTTP " + res.status);
+    DATA = await res.json();
+  }catch(e){
+    document.getElementById("meta").innerHTML = `<span class="stale">載入失敗：${esc(e.message)}</span>`;
+    return;
+  }
+  document.getElementById("gate").classList.remove("on");
+  document.getElementById("app").hidden = false;
+  const ns = DATA.notices || [], box = document.getElementById("notice");
+  box.hidden = !ns.length;
+  box.innerHTML = ns.map(n => "⚠ " + esc(n)).join("<br>");
+  render();
+}
+
+function applyPrefsToUI(){
+  document.getElementById("q").value = prefs.q || "";
+  document.getElementById("days").value = String(prefs.days);
+  document.getElementById("chip-concert").classList.toggle("on", !!prefs.concert);
+  document.querySelectorAll(".chip[data-p]").forEach(c=>c.classList.toggle("on", prefs.platforms.includes(c.dataset.p)));
+  document.querySelectorAll(".chip.stype").forEach(c=>c.classList.toggle("on", (prefs.saleTypes||[]).includes(c.dataset.s)));
+}
+function toggleIn(list, v){ return list.includes(v) ? list.filter(x=>x!==v) : list.concat([v]); }
+
+document.getElementById("q").addEventListener("input", e=>{ prefs.q = e.target.value; savePrefs(); render(); });
+document.getElementById("days").addEventListener("change", e=>{ prefs.days = Number(e.target.value); savePrefs(); render(); });
+document.getElementById("chip-concert").addEventListener("click", ()=>{ prefs.concert = !prefs.concert; savePrefs(); applyPrefsToUI(); render(); });
+document.querySelectorAll(".chip[data-p]").forEach(c=>c.addEventListener("click", ()=>{
+  prefs.platforms = toggleIn(prefs.platforms, c.dataset.p); savePrefs(); applyPrefsToUI(); render(); }));
+document.querySelectorAll(".chip.stype").forEach(c=>c.addEventListener("click", ()=>{
+  prefs.saleTypes = toggleIn(prefs.saleTypes || ["公售","會員購"], c.dataset.s); savePrefs(); applyPrefsToUI(); render(); }));
+document.getElementById("gate-go").addEventListener("click", ()=>{
+  const k = document.getElementById("gate-key").value.trim();
+  if(k){ store(KEY_KEY, k); memKey = k; load(); }
+});
+
+// 網址帶 ?k= 的話記起來，然後從網址拿掉（截圖 / 轉傳畫面時不會把密碼帶出去）
+(function(){
+  const u = new URL(location.href), k = u.searchParams.get("k");
+  if(k){ store(KEY_KEY, k); memKey = k; u.searchParams.delete("k"); history.replaceState(null, "", u.pathname + u.search); }
+})();
+applyPrefsToUI();
+load();
+setInterval(tick, 30000);
+// 切回分頁時重抓：手機上看板常常開著放背景
+document.addEventListener("visibilitychange", ()=>{ if(!document.hidden) load(); });
+</script>
+</body>
+</html>
