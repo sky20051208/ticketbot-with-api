@@ -3,7 +3,8 @@
 #
 # 這台機器存在的理由：拓元 origin 在美東，eps 只放行特定 ASN。Oracle 的 AS31898 是
 # 實測可用的（AWS/Vultr/DO/Hetzner/OVH 全被 403 封死），直連約 82~145ms，
-# 對比家裡走 CliProxy 的 331ms 每發省 200ms 上下。詳見 bench_*.py 三支診斷工具。
+# 對比家裡走 CliProxy 的 331ms 每發省 200ms 上下。
+# （當初選址用的 bench_vps / bench_eps / bench_browser 已刪，要重測從 git 歷史撈。）
 #
 # 用法：
 #     scp setup_vps.sh ubuntu@<IP>:~/ && ssh ubuntu@<IP> 'bash setup_vps.sh'
@@ -102,7 +103,7 @@ IS_OCI=no
 if [ "$(cat /sys/class/dmi/id/chassis_asset_tag 2>/dev/null)" = "OracleCloud.com" ]; then
     IS_OCI=yes
 fi
-if [ "$IS_OCI" != "yes" ] && [ -f "$REPO_DIR/sync_aws_ips.py" ]; then
+if [ "$IS_OCI" != "yes" ] && [ -f "$REPO_DIR/deploy/sync_aws_ips.py" ]; then
     # AWS 也一樣：EC2 只把 IP 配給網卡，OS 不會自己掛，而 `ip addr add` 重開機就沒了。
     # 資料來源是 IMDSv2，機器上不用放金鑰。**次要私有 IP 要另外綁 Elastic IP 才有
     # 公網出口**（在自己電腦上跑 `python aws_tokyo.py multi-ip`）。
@@ -116,7 +117,7 @@ Wants=network-online.target
 [Service]
 Type=oneshot
 RemainAfterExit=yes
-ExecStart=/usr/bin/python3 $REPO_DIR/sync_aws_ips.py
+ExecStart=/usr/bin/python3 $REPO_DIR/deploy/sync_aws_ips.py
 
 [Install]
 WantedBy=multi-user.target
@@ -126,8 +127,8 @@ EOF
     systemctl is-active aws-secondary-ips.service || true
 elif [ "$IS_OCI" != "yes" ]; then
     echo "  （不是 OCI 機器、也找不到 sync_aws_ips.py，跳過）"
-elif [ -f "$HOME/rotate_ips.py" ] || [ -f "$REPO_DIR/rotate_ips.py" ]; then
-    SYNC_PY=$([ -f "$REPO_DIR/rotate_ips.py" ] && echo "$REPO_DIR/rotate_ips.py" || echo "$HOME/rotate_ips.py")
+elif [ -f "$HOME/rotate_ips.py" ] || [ -f "$REPO_DIR/deploy/rotate_ips.py" ]; then
+    SYNC_PY=$([ -f "$REPO_DIR/deploy/rotate_ips.py" ] && echo "$REPO_DIR/deploy/rotate_ips.py" || echo "$HOME/rotate_ips.py")
     sudo tee /etc/systemd/system/oci-secondary-ips.service > /dev/null <<EOF
 [Unit]
 Description=Attach OCI secondary private IPs to the NIC
@@ -370,14 +371,14 @@ EOF
 
 # 桌面入口：工作列的啟動鈕 + 桌面空白處右鍵選單，兩邊指到同一支腳本。
 # openbox 不畫桌面圖示（那是檔案管理器的工作），所以這兩個就是這台機器的「桌面捷徑」。
-chmod +x "$REPO_DIR/vps_desktop/new-profile.sh" 2>/dev/null || true
+chmod +x "$REPO_DIR/deploy/vps_desktop/new-profile.sh" 2>/dev/null || true
 mkdir -p "$HOME/.local/share/applications"
 cat > "$HOME/.local/share/applications/tixcraft-new-profile.desktop" <<EOF
 [Desktop Entry]
 Type=Application
 Name=建立 Chrome Profile
 Comment=幫一個購票帳號建立獨立的 Chrome 登入 profile（一定要在這台機器上建）
-Exec=$REPO_DIR/vps_desktop/new-profile.sh
+Exec=$REPO_DIR/deploy/vps_desktop/new-profile.sh
 Icon=contact-new
 Terminal=false
 Categories=Utility;
@@ -399,7 +400,7 @@ cat > "$HOME/.config/openbox/menu.xml" <<EOF
 <openbox_menu xmlns="http://openbox.org/3.4/menu">
 <menu id="root-menu" label="tixcraft">
   <item label="建立 Chrome Profile">
-    <action name="Execute"><execute>$REPO_DIR/vps_desktop/new-profile.sh</execute></action>
+    <action name="Execute"><execute>$REPO_DIR/deploy/vps_desktop/new-profile.sh</execute></action>
   </item>
   <item label="Profile 資料夾">
     <action name="Execute"><execute>thunar $REPO_DIR/chrome_profiles</execute></action>
@@ -563,10 +564,7 @@ cat <<EOF
 
   下一步：
     1. 把 repo 同步上來
-    2. 跑診斷確認這台機器可用：
-         $VENV/bin/python $REPO_DIR/bench_eps.py
-         $VENV/bin/python $REPO_DIR/bench_vps.py
-    3. 開 Chrome 測登入（無桌面，用 CDP 通道從本機操作）：
+    2. 開 Chrome 測登入（無桌面，用 CDP 通道從本機操作）：
          DISPLAY=:99 google-chrome --no-sandbox --disable-dev-shm-usage \\
            --remote-debugging-port=9222 --user-data-dir=\$HOME/chrome-tixcraft \\
            --window-size=1440,900 https://tixcraft.com &

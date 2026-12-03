@@ -144,5 +144,5 @@ def summary():
     ports = {r["port"] for r in _records}
     print(f"\n  ① 用到 {len(ports)} 條 TCP 連線"
           + ("（全程重用同一條）" if len(ports) == 1 else f" ports={sorted(ports)}"))
-    print("  ⑤⑥ 解析、⑧ CPU：見 bench_tixcraft_profile.py（實測 0.12% / 0.0%）")
+    print("  ⑤⑥ 解析、⑧ CPU：見 tools/bench_tixcraft_profile.py（實測 0.12% / 0.0%）")
     print("=" * 92)

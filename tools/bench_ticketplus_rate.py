@@ -31,6 +31,10 @@ import time
 
 from curl_cffi import requests as cf_requests
 
+from pathlib import Path
+# 搬到 tools/ 之後，從專案根目錄 import config / 各平台套件
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
 from ticketplus_api import CONFIG_API, catalog
 from ticketplus_api.session import build_headers
 

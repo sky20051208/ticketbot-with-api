@@ -20,8 +20,8 @@
 
 用法
 ────
-    python bench_tixcraft_profile.py --profile 李小美
-    python bench_tixcraft_profile.py --profile 李小美 --slug 26_joji
+    python bench_tixcraft_profile.py --profile <帳號名>
+    python bench_tixcraft_profile.py --profile <帳號名> --slug 26_joji
     python bench_tixcraft_profile.py --cookie-file ck.txt   # 已經有 cookie 字串
     python bench_tixcraft_profile.py                        # 沒 cookie（只會拿到 401）
 """
@@ -35,12 +35,16 @@ from pathlib import Path
 
 from curl_cffi import Curl, CurlInfo, CurlOpt
 
+import sys
+# 搬到 tools/ 之後，從專案根目錄 import config / 各平台套件
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
 import config
 from tixcraftapi import BASE, parsing
 from tixcraftapi.session import build_headers
 
 GAP = 1.2          # 每發之間的間隔（秒）—— 拓元 ~3 req/s 就 403，別打太兇
-PROFILES_DIR = Path(__file__).parent / "chrome_profiles" / "tixcraft"
+PROFILES_DIR = Path(__file__).resolve().parent.parent / "chrome_profiles" / "tixcraft"
 
 # curl 的 CURL_HTTP_VERSION_* 常數
 _HTTP_VER = {0: "未知", 1: "HTTP/1.0", 2: "HTTP/1.1", 3: "HTTP/2", 30: "HTTP/3"}
