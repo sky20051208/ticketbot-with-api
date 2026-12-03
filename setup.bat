@@ -21,6 +21,12 @@ if errorlevel 1 goto BAD_VERSION
 echo [OK] Python version is supported.
 echo.
 
+if exist "config.py" goto CONFIG_OK
+echo [STEP] Creating config.py from config.py.example ...
+copy /Y "config.py.example" "config.py" >nul
+if errorlevel 1 goto CONFIG_FAIL
+:CONFIG_OK
+
 if exist ".venv\Scripts\python.exe" goto VENV_OK
 echo [STEP] Creating virtual env at .venv\ ...
 python -m venv .venv
@@ -62,6 +68,11 @@ echo curl_cffi has no wheel for 3.13+ yet.
 echo Currently installed:
 python --version
 echo.
+pause
+exit /b 1
+
+:CONFIG_FAIL
+echo [ERROR] Could not create config.py. Copy config.py.example to config.py by hand.
 pause
 exit /b 1
 

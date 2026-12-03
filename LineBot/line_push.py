@@ -269,9 +269,18 @@ _SITE_INFO = {
 
 def notify_grabbed(user_id: str, *, slug: str, amount: str, fee: str,
                    platform: str = "TIXCRAFT") -> bool:
-    """搶到票的制式通知：匯款資訊 + 自行登入結帳指示。各平台保留時限/登入頁不同。"""
+    """搶到票的制式通知：匯款資訊 + 自行登入結帳指示。各平台保留時限/登入頁不同。
+    推給自己（user_id == config.LINE_SELF_USER_ID，個人使用）時改發簡短版，不含匯款資訊。"""
     site_name, site_url, path_hint, hold_min = _SITE_INFO.get(
         platform, _SITE_INFO["TIXCRAFT"])
+    if user_id and user_id == str(getattr(config, "LINE_SELF_USER_ID", "") or "").strip():
+        limit_txt = f"，{hold_min} 分鐘內要付款" if hold_min else ""
+        return push_text(user_id, (
+            "🎫 搶到票了！\n"
+            f"平台：{site_name}\n"
+            f"活動：{slug}\n"
+            f"張數：{amount} 張\n"
+            f"快去結帳{limit_txt}：{site_url}"))
     limit_txt = f"只保留 {hold_min} 分鐘" if hold_min else "有結帳時限"
     tail_txt = (f"⚠️ 超過 {hold_min} 分鐘票會被系統釋出" if hold_min
                 else "⚠️ 逾時票會被系統釋出")

@@ -428,6 +428,7 @@ GUI 寫出的 JSON key 必須和 config.py 變數名一字不差：
 - [LineBot/line_push.py](LineBot/line_push.py)：單向 push（不需 webhook / 公網），token / 匯款資訊在 config.py 的 LINE 區塊。`notify_grabbed()` 由 [runner.py](tixcraftapi/runner.py) 在 TERMINAL_OK 時呼叫（跟 `alerts.play_checkout` 同位置）。**推播失敗只 print 不 raise**（票已到手，不能影響開結帳頁）。訊息提醒客人匯款備註填本名方便對帳
   - `notify_checkout_from_driver(user_id, driver)`：搶到票後截結帳頁推給客人證明。`_capture_confirmation_area()` 用文字錨點（「購票會員聯絡資訊」→「我同意本節目規則」按鈕）定位、拉寬到 1280 捲動後一次截完；抓不到錨點退回捲到最底。呼叫點在 [__main__.py](tixcraftapi/__main__.py)（userdata）和 [finalize.py](tixcraftapi/finalize.py)（string）。LINE 圖片訊息要公開 HTTPS 網址，借 LineBotWorker 的 `/api/screenshot` + `/img/:id` 當臨時圖床（1 小時失效）
   - **坑（2026-07）：先截圖、後 `minimize_window()`**。Chrome 對真正最小化的視窗停止渲染，截圖會被迫還原（CDP 硬截甚至卡死）；開在螢幕外雖能截但難找回。順序才是關鍵，minimize 不影響已拍好的截圖
+- **個人使用（GitHub 上的使用者）推給自己**：`config.LINE_SELF_USER_ID` 有填 → `/api/customers` 最前面多一個「自己」（沒部署 Worker 也有），`notify_grabbed` 發現目標是自己就改發簡短版（不含匯款 / 搶票費）。各平台呼叫點不用動
 - [LineBot/setup_richmenu.py](LineBot/setup_richmenu.py)：**一次性帳號設定**（`python -m LineBot.setup_richmenu`），Pillow 產生底部選單圖上傳 LINE，按鈕 `type=message` 送出文字跟客人手打一樣，直接吃 Worker 現有關鍵字比對。改文案/顏色就改這支重跑
 - [LineBotWorker/](LineBotWorker/)：客服選單 + 搶票登記，**跑在 Cloudflare Workers（`wrangler deploy`），非本機 process**。「專員」→ push 通知 `OWNER_LINE_USER_ID`；「搶票」→ 兩段式問答（姓名 → 演唱會）完成後 upsert 進 D1 `customers` 表。**對話進度存 D1 `pending` 表，不能用記憶體字典**（Workers 無狀態、跨請求不保證同節點）
   - schema 見 [schema.sql](LineBotWorker/schema.sql)；`wrangler secret put` 設 `LINE_CHANNEL_ACCESS_TOKEN` / `LINE_CHANNEL_SECRET` / `ADMIN_KEY` / `OWNER_LINE_USER_ID`

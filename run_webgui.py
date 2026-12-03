@@ -18,6 +18,18 @@ def open_browser(host: str, port: int):
     webbrowser.open(f"http://{target}:{port}")
 
 
+def ensure_config():
+    """第一次用的人沒有 config.py（它在 .gitignore 裡，不會跟著 git 下載）→ 從範本複製一份。
+    setup.bat 也會做；這裡再保險一次，給直接在終端機跑 run_webgui.py 的人。"""
+    from pathlib import Path
+    import shutil
+    here = Path(__file__).resolve().parent
+    cfg, example = here / "config.py", here / "config.py.example"
+    if not cfg.exists() and example.exists():
+        shutil.copyfile(example, cfg)
+        print("[SETUP] 第一次啟動：已從 config.py.example 建立 config.py")
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--host", default="127.0.0.1",
@@ -26,6 +38,7 @@ def main():
     ap.add_argument("--no-browser", action="store_true",
                     help="不要自動開瀏覽器")
     args = ap.parse_args()
+    ensure_config()
 
     try:
         import uvicorn  # noqa: F401
