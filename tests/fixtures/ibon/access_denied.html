@@ -1,0 +1,162 @@
+<!DOCTYPE html>
+
+<html lang="zh-Hant">
+
+<head>
+
+  <meta charset="UTF-8">
+
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+
+  <title>連線安全檢查 | Access Denied</title>
+
+  <style>/* 省略 */</style>
+
+</head>
+
+<body>
+
+
+
+<div class="container">
+
+  <div class="header">
+
+    <h1>連線暫時受限</h1>
+
+    <div class="subtitle">Access Temporarily Restricted</div>
+
+  </div>
+
+
+
+  <div class="inspection-card">
+
+    <div class="statement">
+
+      為了維護交易公平與系統安全，偵測到目前的連線環境存在異常風險，已暫時停止操作。<br>
+
+      <span style="display:block; font-size:12px; color:#a0a0a0; font-weight:normal; margin-top:8px; line-height:1.4;">
+
+        To maintain transaction fairness and security, your access has been temporarily restricted due to unusual activity.
+
+      </span>
+
+    </div>
+
+
+
+    <div class="tech-log">
+
+      <div class="log-row">
+
+        <span class="log-label">IP Address:</span>
+
+        <span class="log-value" id="ip">Detecting...</span>
+
+      </div>
+
+      <div class="log-row">
+
+        <span class="log-label">System Time:</span>
+
+        <span class="log-value" id="now">Loading...</span>
+
+      </div>
+
+    </div>
+
+  </div>
+
+
+
+  <div class="guide-title">建議排除步驟 / Troubleshooting</div>
+
+
+
+  <div class="guide-item">
+
+    <div class="guide-header">1. 避免頻繁操作 / Avoid Frequent Actions</div>
+
+    <div class="guide-desc">
+
+      請勿在短時間內<strong>大量點擊</strong>或<strong>重新整理網頁</strong>，這會觸發系統安全保護。建議您稍後再行嘗試。<br>
+
+      Please refrain from rapidly refreshing or frequent clicking.
+
+    </div>
+
+  </div>
+
+
+
+  <div class="guide-item">
+
+    <div class="guide-header">2. 關閉多餘分頁 / Close Extra Tabs</div>
+
+    <div class="guide-desc">請關閉本網站的其他所有視窗與分頁，並確保未開啟任何自動化程式或外掛工具。</div>
+
+  </div>
+
+
+
+  <div class="guide-item">
+
+    <div class="guide-header">3. 檢查連線環境 / Check Connection</div>
+
+    <div class="guide-desc">請確認關閉 VPN 或 Proxy，或嘗試切換至不同的連線方式（如行動網路）重新造訪。</div>
+
+  </div>
+
+
+
+  <div class="footer">
+
+    若問題持續發生，請聯繫客服中心並提供此截圖資訊。<br>
+
+    If the issue persists, please contact support with this screenshot.
+
+  </div>
+
+</div>
+
+
+
+<script>
+
+  // 獲取 IP
+
+  fetch('https://api.ipify.org?format=json')
+
+    .then(res => res.json())
+
+    .then(data => { document.getElementById('ip').textContent = data.ip; })
+
+    .catch(() => { document.getElementById('ip').textContent = 'Error'; });
+
+
+
+  // 更新系統時間
+
+  function updateTime() {
+
+    const now = new Date();
+
+    const pad = (n) => String(n).padStart(2, '0');
+
+    document.getElementById('now').textContent = `${now.getFullYear()}/${pad(now.getMonth()+1)}/${pad(now.getDate())} ${pad(now.getHours())}:${pad(now.getMinutes())}:${pad(now.getSeconds())}`;
+
+  }
+
+  setInterval(updateTime, 1000);
+
+  updateTime();
+
+</script>
+
+
+
+<script type="module" src="https://static.cloudflareinsights.com/beacon.min.js/v31edd6df95cf4e85bb4c19e7a9bdbcba1788362987495" integrity="sha512-iIg7k2xntmwu6/uSb5tpc/hySgZc4eoL31yB29W6tJFo2akwjPWcEqnCEdJvGexCL0KEQwVYv5BlowfhVz26hg==" data-cf-beacon='{"version":"2024.11.0","token":"93d7c9c63ccb4322bf72e9b554d06a7b","spa":2}' crossorigin="anonymous"></script>
+<script>(function(){function c(){var b=a.contentDocument||(a.contentWindow&&a.contentWindow.document);if(b){var d=b.createElement('script');d.innerHTML="window.__CF$cv$params={r:'a3e284f20a454a69',t:'MTc4OTkyNTAyMA=='};var a=document.createElement('script');a.src='/cdn-cgi/challenge-platform/scripts/jsd/main.js';document.getElementsByTagName('head')[0].appendChild(a);";b.getElementsByTagName('head')[0].appendChild(d)}}if(document.body){var a=document.createElement('iframe');a.height=1;a.width=1;a.style.position='absolute';a.style.top=0;a.style.left=0;a.style.border='none';a.style.visibility='hidden';document.body.appendChild(a);if('loading'!==document.readyState)c();else if(window.addEventListener)document.addEventListener('DOMContentLoaded',c);else{var e=document.onreadystatechange||function(){};document.onreadystatechange=function(b){e(b);'loading'!==document.readyState&&(document.onreadystatechange=e,c())}}}})();</script></body>
+
+</html>
