@@ -307,15 +307,22 @@ class Customer(BaseModel):
     concert: str = ""
 
 
+def _self_entry() -> list:
+    """個人使用：config.LINE_SELF_USER_ID 有填就在下拉最前面放一個「自己」。
+    getattr：舊的 config.py（gitignored）可能還沒這個欄位。"""
+    uid = str(getattr(config, "LINE_SELF_USER_ID", "") or "").strip()
+    return [{"user_id": uid, "name": "自己", "concert": ""}] if uid else []
+
+
 @app.get("/api/customers")
 async def list_customers():
     if not config.LINE_WORKER_URL:
-        return []  # 還沒部署 Worker 時讓 GUI 照常開，只是客人下拉是空的
+        return _self_entry()  # 還沒部署 Worker（個人使用的常態）：只有「自己」或空的
     try:
         res = requests.get(f"{config.LINE_WORKER_URL}/api/customers",
                            headers=_worker_headers(), timeout=8)
         res.raise_for_status()
-        return res.json()
+        return _self_entry() + res.json()
     except requests.RequestException as e:
         raise HTTPException(502, f"連不到 LINE Worker: {e}")
 
