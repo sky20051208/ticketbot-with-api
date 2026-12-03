@@ -240,8 +240,40 @@ def _challenge_blocked(driver) -> bool:
     return any(m in body for m in _BLOCK_MARKS)
 
 
+def _already_logged_in(driver, wait: float = 10.0) -> bool:
+    """開 profile 後先探測：這個 profile 是不是**已經是登入狀態**（拓元 session 存在
+    profile 裡，跨 bot 執行都在，直到過期）。是的話就不用再走一遍 Google/FB 點按。
+
+    做法：navigate 到會員頁 `/user/info` —— 已登入會停在那頁（有 logout 連結），
+    沒登入會被 tixcraft 踢回 `/login`。這頁一樣要過 eps 挑戰（瀏覽器約 2 秒自解），
+    所以輪詢等到「看到 logout 連結（已登入）」或「被踢回 /login（沒登入）」為止。
+    等超過 `wait` 秒還分不出來（eps 慢 / 網路），就當沒登入、回頭走正常登入流程（安全預設）。
+    """
+    try:
+        driver.get(f"{BASE}/user/info")
+    except Exception:
+        return False
+    deadline = time.monotonic() + wait
+    while time.monotonic() < deadline:
+        time.sleep(1.0)
+        try:
+            cur = driver.current_url or ""
+        except Exception:
+            return False
+        if "/login" in (urlparse(cur).path or ""):
+            return False       # 被踢回登入頁 = 沒登入
+        if _verify_tixcraft_logged_in(driver):
+            print(f"[LOGIN] profile 已是登入狀態，直接用（不用再點 Google / FB）: {cur}")
+            return True
+    return False
+
+
 def wait_for_login(driver, timeout: int = 600, start_url: str = "") -> bool:
     """跳到登入起始頁，每次都走一遍登入流程；輪詢直到 URL 回到 tixcraft 主站。
+
+    **開場先探測 profile 是否已登入**（`_already_logged_in`）—— 拓元登入態存在 profile 裡，
+    已登入就直接用，免得每次都要重點 Google / FB。livenation 模式不套用（它本來就要從
+    livenation 頁點過來，不能跳過）。
 
     start_url:
       - 空字串：跳到 tixcraft.com/login（預設行為）
@@ -265,6 +297,10 @@ def wait_for_login(driver, timeout: int = 600, start_url: str = "") -> bool:
     `/activity/detail/`，URL 條件馬上符合但 tixcraft session 還是訪客，DOM 沒有
     logout 連結，會繼續等到使用者實際登入完成（通常會被 tixcraft 引導到 /login）。
     """
+    # profile 已登入就直接用（拓元 session 存 profile 裡）；livenation 模式不套用。
+    if not start_url and _already_logged_in(driver):
+        return True
+
     target = start_url or f"{BASE}/login"
     if start_url:
         print(f"[LOGIN] (livenation 模式) 開啟起始頁: {target}")

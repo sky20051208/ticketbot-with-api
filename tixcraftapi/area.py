@@ -9,12 +9,13 @@ from curl_cffi import requests as cf_requests
 
 from tixcraftapi import BASE
 from tixcraftapi.errors import raise_if_blocked
-from tixcraftapi.parsing import parse_area_availables
+from tixcraftapi.parsing import parse_area_availables, parse_area_remaining
 
 
 def select_area(session: cf_requests.Session, area_url: str, headers: dict,
                 area_keyword: str = "", exclude_keyword: str = "",
-                strategy: str = "", prefetched_html: str | None = None) -> str | None:
+                strategy: str = "", prefetched_html: str | None = None,
+                ticket_amount=1, require_full: bool = False) -> str | None:
     """從 area 頁面挑區。回傳值三態：
       - ticket_url（選區成功 → classify 成 TICKET）
       - redirect 落點 URL（被導去 verify / 其他頁 → classify 決定下一步）
@@ -65,6 +66,28 @@ def select_area(session: cf_requests.Session, area_url: str, headers: dict,
     if not available:
         print("[AREA] 排除後沒有可購買的區域")
         return None
+
+    # 「剩餘不足不買」（REQUIRE_FULL_AMOUNT）：剩餘量 < 需求張數的區域直接排除。
+    # 只有解析得到**明確數字**且 < 需求時才砍；「熱賣中」等沒數字的當充足、保留。
+    # amount<=1 時這個條件恆成立（有票就夠），不做過濾。
+    try:
+        amt = int(ticket_amount)
+    except (TypeError, ValueError):
+        amt = 1
+    if require_full and amt > 1:
+        before = len(available)
+        # 明確數字才比（None＝沒數字＝熱賣中，當充足保留）；剩餘 0 也算不足要砍，
+        # 所以不能寫成 `remaining or amt`（0 是 falsy 會被誤放行）。
+        def _enough(text: str) -> bool:
+            remain = parse_area_remaining(text)
+            return remain is None or remain >= amt
+        available = [(aid, text, url) for aid, text, url in available
+                     if _enough(text)]
+        if len(available) < before:
+            print(f"[AREA] 剩餘不足 {amt} 張，排除 {before - len(available)} 個區域")
+        if not available:
+            print(f"[AREA] 剩餘不足 {amt} 張，沒有可買區域（不退而求其次）")
+            return None
 
     # 印 summary（過去會列出所有 54 個區域，hot path 上拖時間 ~10-20ms，砍掉）
     print(f"[AREA] 找到 {len(available)} 個有票區域")

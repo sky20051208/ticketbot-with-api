@@ -2,7 +2,7 @@
 
 功能：
 - 管理多個 instance（profiles/acc_{id}/）
-- 依平台 spawn 子進程：`tixcraftapi`（拓元）/ `kktix_api` / `ticketplus_api` / `kham_api`（寬宏）
+- 依平台 spawn 子進程：`tixcraftapi`（拓元）/ `kktix_api` / `ticketplus_api` / `kham_api`（寬宏）/ `ibon_api`
 - 透過 pause.lock 暫停/繼續
 - WebSocket 推 stdout 即時 log
 """
@@ -31,7 +31,7 @@ STATIC_DIR = Path(__file__).resolve().parent / "static"
 CHROME_PROFILES_DIR = PROJECT_DIR / "chrome_profiles"
 # chrome profile 按平台分子資料夾：chrome_profiles/<平台>/<名字>/。這些名字是子資料夾，
 # 不是 profile 本身（掃舊扁平 profile 時要排除）。
-PLATFORM_SUBDIRS = {"tixcraft", "kktix", "ticketplus", "kham"}
+PLATFORM_SUBDIRS = {"tixcraft", "kktix", "ticketplus", "kham", "ibon"}
 
 DEFAULT_EXCLUDE = "輪椅;身障;身心;障礙;Restricted View;燈柱遮蔽;視線不完整;身障票"
 # chrome profile 下拉選單裡代表「不用 user-data-dir、用手貼 COOKIE」的選項
@@ -46,6 +46,7 @@ class InstanceConfig(BaseModel):
     REQUIRE_FULL_AMOUNT: bool = False   # 剩餘量 < TICKET_AMOUNT 就跳過，不買少一點
     GRAB_DELAY_AFTER_OPEN: float = 0.0  # 遠大：開賣後延遲幾秒才送單(避開瞬間 CDN 舊快取)
     FIRE_ON_TIME: bool = False          # 遠大：準點直送(跳過偵測、第一發直接送第一志願)
+    TP_JS_CLICK: bool = False           # 遠大：JS 點擊模式(在官網購票頁按按鈕，送單交給官網前端)
     AREA_KEYWORD: str = ""
     AREA_AUTO_SELECT_MODE: str = "關鍵字優先"
     CLEAR_MODE: str = "寬鬆"
@@ -239,7 +240,7 @@ DEFAULT_BIND_OPTION = "(預設出口)"
 async def list_local_ips():
     """這台機器上可以拿來當出口的次要私有 IP（多開時每張卡片綁一顆）。
 
-    直接讀網卡而不是讀設定檔 —— IP 是 `rotate_ips.py --sync-os` 在開機時跟 OCI
+    直接讀網卡而不是讀設定檔 —— IP 是 `deploy/rotate_ips.py --sync-os` 在開機時跟 OCI
     對帳掛上去的，在 OCI Console 增減之後這裡自動反映，不用再改任何設定。
     非 Linux（本機開發）或沒有次要 IP 時只回「(預設出口)」，卡片就跟以前一樣走主 IP。
     """
@@ -433,7 +434,8 @@ async def _start_one(id: int, req: StartReq) -> dict:
     # 依平台分派，其餘（拓元）→ tixcraftapi
     module = {"KKTIX": "kktix_api",
               "TICKETPLUS": "ticketplus_api",
-              "KHAM": "kham_api"}.get(inst.config.PLATFORM, "tixcraftapi")
+              "KHAM": "kham_api",
+              "IBON": "ibon_api"}.get(inst.config.PLATFORM, "tixcraftapi")
     args = [
         sys.executable, "-u", "-m", module,
         "--config", str(config_path(id)),

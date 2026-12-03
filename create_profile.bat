@@ -22,22 +22,19 @@ echo.
 echo Which platform?
 echo   1 = Tixcraft
 echo   2 = KKTIX
+echo   3 = TicketPlus
+echo   4 = KHAM
+echo   5 = ibon
 echo.
 set "PLATCHOICE="
-set /p PLATCHOICE="Enter 1 or 2 [default 1]: "
+set /p PLATCHOICE="Enter 1-5 [default 1]: "
 
-if "%PLATCHOICE%"=="2" goto PLAT_KKTIX
-goto PLAT_TIXCRAFT
-
-:PLAT_KKTIX
-set "PLATFORM=kktix"
-goto PLAT_DONE
-
-:PLAT_TIXCRAFT
-set "PLATFORM=tixcraft"
-goto PLAT_DONE
-
-:PLAT_DONE
+set "PLATFORM="
+if "%PLATCHOICE%"=="2" set "PLATFORM=kktix"
+if "%PLATCHOICE%"=="3" set "PLATFORM=ticketplus"
+if "%PLATCHOICE%"=="4" set "PLATFORM=kham"
+if "%PLATCHOICE%"=="5" set "PLATFORM=ibon"
+if not defined PLATFORM set "PLATFORM=tixcraft"
 
 echo.
 echo [STEP] Opening Chrome for profile: %ACCNAME% (%PLATFORM%)
