@@ -1,0 +1,11 @@
+# 自己人用的開賣看板。跟客人用的 LineBotWorker 是兩個獨立的 Worker，互不影響。
+# 部署步驟見 src/index.js 開頭。
+name = "scanner-board"
+main = "src/index.js"
+compatibility_date = "2024-11-01"
+
+# 只存一份最新掃描結果（key = "latest"）。id 是 `npx wrangler kv namespace create BOARD` 印出來的那串，
+# 還沒建之前留著 placeholder，本機 `wrangler dev` 照樣能跑（本機模擬不看 id）。
+[[kv_namespaces]]
+binding = "BOARD"
+id = "252acc0c84b648e785ccae02d965cb14"
