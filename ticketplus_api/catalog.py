@@ -44,8 +44,22 @@ def _variants(n_products: int, n_areas: int) -> int:
     return total
 
 
+# 網路層失敗（DNS 查不到、連線被重置、逾時）的重試間隔，合計約 30 秒。
+# 2026-12-09 實測：家裡網路短暫查不到 apis.ticketplus.com.tw 的 DNS，開賣前抓目錄那一發
+# 直接 DNSError 把整支 bot 炸掉；同一台機器幾分鐘後再查就正常了。全部重試完還是失敗才往上丟。
+_NET_RETRY_WAITS = (1, 2, 4, 8, 15)
+
+
 def _get_json(session: cf_requests.Session, url: str, timeout: float = 10.0) -> dict:
-    res = session.get(url, headers=build_headers(), timeout=timeout)
+    for attempt, wait in enumerate((*_NET_RETRY_WAITS, None), start=1):
+        try:
+            res = session.get(url, headers=build_headers(), timeout=timeout)
+            break
+        except cf_requests.exceptions.RequestException as e:
+            if wait is None:
+                raise
+            print(f"[API] 網路失敗（{type(e).__name__}，第 {attempt} 次），{wait}s 後重試：{url[:70]}")
+            time.sleep(wait)
     if res.status_code != 200:
         print(f"[API] HTTP {res.status_code} {url[:80]}")
         return {}
