@@ -72,11 +72,16 @@ QUEUE_WAIT_CODES = {"137"}
 
 # 網路層（timeout / 連線被重置）一律當 errCode 999 重試，**絕不讓例外炸掉整支 bot**
 # （2026-09 準點直送第一發 enqueue 逾時 20s，CurlError 一路炸到 main 直接掛掉）。
-#   ENQUEUE_TIMEOUT：enqueue 正常 RTT ~100ms（T-0 塞車頂多 ~130ms），5s 還沒回八成是
-#     連線掛了 → 短 timeout 快速失敗重排，別卡在單一發上白等 20s 丟掉黃金窗口。
-#   reserve 相反：伺服器端配位寫訂單實測要 2s+，維持 _post 預設的長 timeout。
+#   ENQUEUE_TIMEOUT：**不能短**。曾設 5s（假設「平常 ~100ms，5s 沒回就是連線掛了」），
+#     2026-12-09 熱門場實測推翻：T-0 後第 3 發（該拿 uuid 那發）伺服器尖峰要 5s 以上才回，
+#     連續 5 次整整 5000ms 被我們自己砍掉重送，每次重送都等於重排，拖了 25s 等到回應時
+#     已經 121 售完 —— 三輪送單都同一個模式。伺服器是慢、不是斷。
+#     官網前端（bundle f00f 模組）enqueue timeout = 1e4（10s），逾時當成
+#     {errCode:137, localCheck:true, waitSecond:15} 繼續排。我們設 20s（改 5s 之前沒出事的值，
+#     官網的兩倍）：只有一發在飛，多等不增加對方負擔，卻接得住尖峰的慢回應。
+#   reserve 相反：伺服器端配位寫訂單實測要 2s+，維持 _post 預設的長 timeout（官網 reserve 不設 timeout）。
 #   NETWORK_RETRY_WAIT：網路失敗後等一下再重排（讓 curl 丟掉壞連線、重建一條新的）。
-ENQUEUE_TIMEOUT = 5.0
+ENQUEUE_TIMEOUT = 20.0
 NETWORK_RETRY_WAIT = 0.5
 
 # 這些碼呼叫端會自己印一行看得懂的訊息（含 RTT），_post 就不要再印技術行洗版
