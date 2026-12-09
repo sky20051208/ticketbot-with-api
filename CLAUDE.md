@@ -228,6 +228,7 @@ GET {CONFIG_API}/get?eventId=<明文 eventId>   →  result.event.isLottery
   `n.waitSecond`，給不出秒數就轉 `errorHandler`，那裡的 137 分支是
   `1e3 * (e.waitSecond || this.defaultWaitSec)`、`defaultWaitSec: 15` —— 也就是官方
   會繼續排。已對齊（`reserve.enqueue(default_wait=15)`）
+- **enqueue 的 timeout 不能短（`reserve.ENQUEUE_TIMEOUT=20`）**：曾改成 5s（以為 5s 沒回就是斷線），2026-12-09 熱門場實測T-0 後該拿 uuid 那發伺服器要 5s 以上才回，被自己砍掉重送 5 次、拖 25s 回來已 121 售完。伺服器是慢不是斷。官網 enqueue timeout = 10s，逾時當成 `{137, localCheck, waitSecond:15}` 繼續排（bundle `f00f` 模組）；reserve 不設 timeout
 - **排隊沒有「順序 / 位置 / 剩幾人」這種東西**：全站 js 對 `queuePosition` / `rank` /
   `estimate` 零命中，官方自己也看不到，所以任何「查排隊名次」的想法都不用試
 - **`localCheck` = 伺服器叫前端自己重查票況再決定要不要繼續排**（不是錯誤）。官方收到
