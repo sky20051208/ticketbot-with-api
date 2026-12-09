@@ -76,9 +76,11 @@ QUEUE_WAIT_CODES = {"137"}
 #     2026-12-09 熱門場實測推翻：T-0 後第 3 發（該拿 uuid 那發）伺服器尖峰要 5s 以上才回，
 #     連續 5 次整整 5000ms 被我們自己砍掉重送，每次重送都等於重排，拖了 25s 等到回應時
 #     已經 121 售完 —— 三輪送單都同一個模式。伺服器是慢、不是斷。
-#     官網前端（bundle f00f 模組）enqueue timeout = 1e4（10s），逾時當成
-#     {errCode:137, localCheck:true, waitSecond:15} 繼續排。我們設 20s（改 5s 之前沒出事的值，
-#     官網的兩倍）：只有一發在飛，多等不增加對方負擔，卻接得住尖峰的慢回應。
+#     **10s 是遠大排隊系統撈一批處理的週期**（就是 137 回的 waitSecond 10），該發 uuid 那發
+#     可能要等到下一批才回 —— timeout 必須大於一個週期，5s 等於一定在處理完成前就砍掉。
+#     官網前端（bundle f00f 模組）enqueue timeout = 1e4（10s）就是配合這個週期，逾時當成
+#     {errCode:137, localCheck:true, waitSecond:15} 繼續排。我們設 20s = 一個週期 + 餘裕
+#     （也是改 5s 之前沒出事的值）。**不要再改到 10s 以下。**
 #   reserve 相反：伺服器端配位寫訂單實測要 2s+，維持 _post 預設的長 timeout（官網 reserve 不設 timeout）。
 #   NETWORK_RETRY_WAIT：網路失敗後等一下再重排（讓 curl 丟掉壞連線、重建一條新的）。
 ENQUEUE_TIMEOUT = 20.0
