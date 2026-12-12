@@ -34,6 +34,11 @@ const FORM_TEXT =
   "請幫我輸入資訊~(複製起來填寫)\n" +
   "有任何疑問請先在這則訊息回覆''取消''\n" +
   "\n" +
+  "【活動網址】\n" +
+  "請貼售票網站上該場演唱會的活動頁網址\n" +
+  "例：https://tixcraft.com/activity/detail/26_xxxxx\n" +
+  "例：https://ticketplus.com.tw/activity/xxxxxxxx\n" +
+  "\n" +
   "【價位/位置填寫方式】\n" +
   "依想要的順序填，中間用分號 ; 隔開，最後一格填可以接受的價位\n" +
   "例：搖滾A;搖滾B;6800\n" +
