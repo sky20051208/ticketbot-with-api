@@ -130,6 +130,22 @@ function parseActivityUrl(raw) {
   return { platform: null, slug: url };
 }
 
+// 客人貼來的整段文字 →「欄位:值」。跟 LineBotWorker 的 parseForm 同規則
+//（半形 / 全形冒號都吃、欄位名去掉括號說明），兩邊要一起改。
+function parseFormText(text) {
+  const out = {};
+  for (const line of (text || "").split(/\r?\n/)) {
+    const m = line.match(/^(.*?)[:：]\s*(.*)$/);
+    if (!m) continue;
+    let key = m[1].replace(/[(（].*$/, "").trim();
+    if (key.includes("登入")) key = "登入方式";
+    // 整行只有網址（沒寫「活動網址:」）時冒號會切在 https: 那裡，整行當網址
+    if (/^https?$/i.test(key)) { out["活動網址"] = line.trim(); continue; }
+    if (key && m[2].trim()) out[key] = m[2].trim();
+  }
+  return out;
+}
+
 // 客人 LINE 表單（Worker 的 parseForm 結果，key = 欄位名去掉括號）→ 卡片欄位
 function applyCustomerForm(card, form) {
   const setVal = (sel, v, fire) => {
@@ -271,6 +287,7 @@ function renderCard(item) {
   // PAUSE 按鈕初始字
   if (item.paused) card.querySelector(".btn-pause").textContent = "繼續";
 
+  card.querySelector(".btn-paste").addEventListener("click", () => openPasteModal(card));
   card.querySelector(".btn-save").addEventListener("click", (e) => saveOne(item.id, card, e.currentTarget));
   card.querySelector(".btn-start").addEventListener("click", () => startOne(item.id));
   card.querySelector(".btn-pause").addEventListener("click", (e) => pauseOne(item.id, e.currentTarget));
@@ -512,3 +529,31 @@ $("#btn-cust-add").addEventListener("click", async () => {
 });
 
 refresh();
+
+// ---------- 貼表單 ----------
+let _pasteCard = null;
+const PASTE_FIELDS = ["活動網址", "張數", "價位/位置", "演唱會日期", "會員碼", "是否同意清票時以全場隨機"];
+function openPasteModal(card) {
+  _pasteCard = card;
+  $("#paste-title").textContent = `貼上客人表單 → ${card.querySelector(".card-name").textContent}`;
+  $("#paste-text").value = "";
+  $("#paste-preview").textContent = "";
+  $("#paste-modal").hidden = false;
+  $("#paste-text").focus();
+}
+$("#paste-text").addEventListener("input", () => {
+  const f = parseFormText($("#paste-text").value);
+  const got = PASTE_FIELDS.filter(k => f[k]);
+  $("#paste-preview").textContent = got.length ? `認到：${got.join("、")}` : "還沒認到任何欄位";
+});
+$("#btn-paste-apply").addEventListener("click", () => {
+  const f = parseFormText($("#paste-text").value);
+  if (!PASTE_FIELDS.some(k => f[k])) return alert("沒認到任何欄位，確認是不是「欄位:內容」的格式");
+  applyCustomerForm(_pasteCard, f);
+  scheduleSave(_pasteCard);
+  $("#paste-modal").hidden = true;
+});
+$("#btn-paste-close").addEventListener("click", () => { $("#paste-modal").hidden = true; });
+$("#paste-modal").addEventListener("click", (e) => {
+  if (e.target === $("#paste-modal")) $("#paste-modal").hidden = true;
+});

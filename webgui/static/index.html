@@ -44,6 +44,22 @@
     </div>
   </div>
 
+  <!-- 貼表單：客人在 LINE 傳來的整段資料貼進來，解析後填進那張卡片 -->
+  <div id="paste-modal" class="modal-mask" hidden>
+    <div class="modal">
+      <div class="modal-head">
+        <span id="paste-title">貼上客人表單</span>
+        <button id="btn-paste-close" class="btn btn-red">✕</button>
+      </div>
+      <div class="modal-hint">把客人傳來的整段（活動網址 / 張數 / 價位/位置 / 演唱會日期 / 會員碼 / 清票隨機…）直接貼上，按「填入」。沒填的欄位不會動。</div>
+      <textarea id="paste-text" class="fld" rows="12" style="resize:vertical"></textarea>
+      <div class="customer-add" style="margin-top:8px">
+        <span id="paste-preview" class="modal-hint" style="flex:1;margin:0"></span>
+        <button id="btn-paste-apply" class="btn btn-green">填入</button>
+      </div>
+    </div>
+  </div>
+
   <template id="card-template">
     <section class="card">
       <div class="card-inner">
@@ -52,6 +68,7 @@
           <span class="card-name"></span>
           <span class="status"></span>
           <span class="spacer"></span>
+          <button class="btn btn-cyan btn-paste" title="貼上客人在 LINE 傳的表單，自動填欄位">貼表單</button>
           <button class="btn btn-cyan btn-save" title="只存設定不啟動，寫進 profiles/acc_N/config.json">SAVE</button>
           <button class="btn btn-green btn-start">START</button>
           <button class="btn btn-yellow btn-pause">PAUSE</button>
