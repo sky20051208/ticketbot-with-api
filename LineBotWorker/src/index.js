@@ -32,11 +32,21 @@ const MENU_TEXT =
 // 客人輸入「搶票」後回這張表，客人複製整段填好再傳回來。
 const FORM_TEXT =
   "請幫我輸入資訊~(複製起來填寫)\n" +
-  "有任何疑問請先在這則訊息回覆''取消''";
+  "有任何疑問請先在這則訊息回覆''取消''\n" +
+  "\n" +
+  "【價位/位置填寫方式】\n" +
+  "依想要的順序填，中間用分號 ; 隔開，最後一格填可以接受的價位\n" +
+  "例：搖滾A;搖滾B;6800\n" +
+  "→ 會先搶搖滾A，沒有再搶搖滾B，都沒有就找接近 6800 的位置\n" +
+  "\n" +
+  "【會員碼】\n" +
+  "有會員預購碼 / 序號才需要填，沒有空白即可";
 const FORM_TEMPLATE =
+  "活動網址:\n" +
   "適用甚麼登入呢?(fb/google/遠大帳號/寬宏帳號):\n" +
   "帳號:\n" +
   "密碼:\n" +
+  "會員碼:\n" +
   "價位/位置:\n" +
   "張數:\n" +
   "演唱會日期:\n" +
@@ -176,7 +186,8 @@ async function handleEvent(env, ev) {
   if (pending && pending.stage === "form" && text.includes("帳號") && text.includes("密碼")) {
     await clearPending(env, userId);
     const fields = parseForm(text);
-    const concert = fields["演唱會日期"] || "";
+    // customers.concert 存「日期 網址」：GUI 客人下拉看得到日期，網址之後拿來 parse 平台 / 活動代碼
+    const concert = [fields["演唱會日期"], fields["活動網址"]].filter(Boolean).join(" ");
     // 姓名：舊資料有就沿用（之前登記的本名，對帳用），沒有才用 LINE 暱稱
     const existing = await env.DB.prepare("SELECT name FROM customers WHERE user_id = ?")
       .bind(userId).first();
