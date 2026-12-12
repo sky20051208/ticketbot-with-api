@@ -26,6 +26,12 @@
     .badge.no { background: var(--dirt); }
     .log-box.jobs { height: 180px; }
     .log { white-space: pre-wrap; }
+    .plat-head { font-size: 12px; font-weight: bold; color: var(--mc-yellow); margin-top: 4px; }
+    .prow { display: flex; align-items: center; gap: 10px; padding: 4px 8px;
+      border-bottom: 1px solid var(--bevel-dark); }
+    .prow .pname { min-width: 160px; font-weight: bold; font-size: 12px; }
+    .prow .pmeta { flex: 1; color: var(--text-dim); font-size: 11px; }
+    .prow .btn { padding: 3px 8px; font-size: 11px; }
     .toast { position: fixed; bottom: 20px; right: 20px; z-index: 200; display: none;
       background: var(--grass); border: 3px solid var(--stone-shadow); padding: 8px 14px;
       font-size: 12px; font-weight: bold;
@@ -66,6 +72,9 @@
 
     <div class="section-title">客人登入資料（LINE 表單）</div>
     <div id="cards"></div>
+
+    <div class="section-title">已建立的 Profile</div>
+    <div class="card wide"><div class="card-inner" id="plist"></div></div>
   </main>
   <div class="toast" id="toast"></div>
 
@@ -206,8 +215,46 @@ async function refreshJobs() {
   jobs.filter(j => j.status === "登入中").forEach(j => waitJob(j.key));
 }
 
+// ---------- 已建立的 Profile：刪除 ----------
+async function renderProfileList() {
+  const box = $("#plist");
+  let list;
+  try { list = await api("GET", "/api/profile_list"); }
+  catch (e) { box.innerHTML = `<span class="hint">讀不到：${esc(e.message)}</span>`; return; }
+  box.innerHTML = "";
+  if (!list.length) { box.innerHTML = '<span class="hint">還沒有任何 profile</span>'; return; }
+  for (const plat of PLATS) {
+    const rows = list.filter(p => p.platform === plat);
+    if (!rows.length) continue;
+    const h = document.createElement("div"); h.className = "plat-head";
+    h.textContent = `${PLAT_LABEL[plat]}（${rows.length}）`;
+    box.appendChild(h);
+    for (const p of rows) {
+      const row = document.createElement("div"); row.className = "prow";
+      const used = p.users.map(u => `ACC-${u.id}${u.running ? "(搶票中)" : ""}`).join("、");
+      const when = new Date(p.mtime * 1000).toLocaleString("zh-TW", { hour12: false });
+      row.innerHTML = `<span class="pname">${esc(p.name)}</span>
+        <span class="pmeta">最後更動 ${esc(when)}${p.legacy ? "　舊版位置" : ""}${used ? "　使用中：" + esc(used) : ""}</span>`;
+      const del = document.createElement("button"); del.className = "btn btn-red"; del.textContent = "刪除";
+      del.disabled = p.logging_in || p.users.some(u => u.running);
+      del.onclick = async () => {
+        const warn = used ? `\n\n⚠ ${used} 的卡片設定在用它，刪掉後那張卡要重選 profile。` : "";
+        if (!confirm(`刪除 ${PLAT_LABEL[plat]} / ${p.name}？\n登入狀態會整個不見，要用得重新登入。${warn}`)) return;
+        try {
+          await api("POST", "/api/profile_delete", { platform: plat, name: p.name });
+          toast(`已刪除 ${PLAT_LABEL[plat]} / ${p.name}`);
+        } catch (e) { alert("刪除失敗：" + e.message); }
+        await load(false);
+      };
+      row.appendChild(del);
+      box.appendChild(row);
+    }
+  }
+}
+
 async function load(withJobs = true) {
   await loadProfiles();
+  renderProfileList();
   try { renderCards(await api("GET", "/api/customers")); }
   catch (e) { $("#cards").innerHTML = `<span class="hint">讀不到客人資料：${esc(e.message)}</span>`; }
   if (withJobs) refreshJobs();
