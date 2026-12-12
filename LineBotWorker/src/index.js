@@ -205,8 +205,7 @@ async function handleEvent(env, ev) {
     console.log(`[BIND] 姓名=${name} 演唱會日期=${concert} userId=${userId} 共 ${total} 位`);
     // 只通知有人填好，推播不帶帳密
     await push(env, env.OWNER_LINE_USER_ID, `🔔 ${name} 填好搶票資料了，請到聊天室確認`);
-    await reply(env, replyToken,
-      "收到您的資料了！我們確認後會再跟您聯繫。\n搶到票會用這個 LINE 帳號通知您匯款，請留意訊息。");
+    await reply(env, replyToken, doneText(platformName(fields["活動網址"])));
     return;
   }
 
@@ -215,6 +214,41 @@ async function handleEvent(env, ev) {
     await reply(env, replyToken, [FORM_TEXT, FORM_TEMPLATE]);
     return;
   }
+}
+
+// 填完表單的回覆。「拓元帳號」那兩處依活動網址換成對應平台
+function doneText(plat) {
+  return (
+    "成功搶到票後，我們會第一時間透過 LINE 通知您，通知內容會包含：\n" +
+    "\n" +
+    "* 搶到的 座位資訊\n" +
+    "* 票券價格\n" +
+    "* 我們的 匯款帳號\n" +
+    "\n" +
+    "⚠️ 請務必留意！\n" +
+    "由於搶到票後系統通常只會保留約 10 分鐘的結帳時間，因此收到通知後，請先完成代搶服務費的匯款，並跟我們確認。\n" +
+    "\n" +
+    `確認完成後，我們會立即登出您的${plat}帳號，您即可登入自己的帳號完成票款結帳。\n` +
+    "\n" +
+    "請勿在我們尚未登出前自行登入帳號！\n" +
+    `因為同一個${plat}帳號若同時在不同裝置／地點登入，有可能觸發系統保護機制，導致帳號被鎖定，進而影響結帳流程。\n` +
+    "\n" +
+    "另外，由於熱門場次競爭非常激烈，我們可能無法搶到您最理想的座位。不過請放心，後續我們也會持續協助清票。\n" +
+    "\n" +
+    "若後續清到的座位不符合您的需求，再透過 Threads 聯絡我們即可，我們會協助您處理。\n" +
+    "\n" +
+    "感謝您的信任與支持，祝您順利搶到理想的票！🙌"
+  );
+}
+
+function platformName(url) {
+  const u = url || "";
+  if (/tixcraft\.com/i.test(u)) return "拓元";
+  if (/kktix\.(com|cc)/i.test(u)) return "KKTIX";
+  if (/ticketplus\.com\.tw/i.test(u)) return "遠大";
+  if (/kham\.com\.tw/i.test(u)) return "寬宏";
+  if (/ibon\.com\.tw/i.test(u)) return "ibon";
+  return "售票";
 }
 
 // 「欄位:值」逐行拆開（半形 / 全形冒號都吃）。欄位名取括號前那段，
