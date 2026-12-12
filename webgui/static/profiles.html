@@ -155,8 +155,12 @@ function renderCards(customers) {
   }
 }
 
+// 只有「有 Chrome 登入中」才每 2 秒問一次，全部完成就停（不然沒事也一直洗 server log）。
+// 按「開 Chrome 登入」會再叫醒它。
 let _lastDone = 0;
+let _jobTimer = null;
 async function pollJobs() {
+  clearTimeout(_jobTimer); _jobTimer = null;
   const jobs = await api("GET", "/api/profile_jobs").catch(() => []);
   const box = $("#jobs");
   if (!jobs.length) { box.innerHTML = '<span class="hint">（沒有）</span>'; return; }
@@ -168,6 +172,7 @@ async function pollJobs() {
     _lastDone = done;
     await load(false);
   }
+  if (jobs.some(j => j.status === "登入中")) _jobTimer = setTimeout(pollJobs, 2000);
 }
 
 async function load(withJobs = true) {
@@ -184,8 +189,8 @@ $("#m-go").onclick = () => {
   create(n, $("#m-plat").value, $("#m-fixed").checked);
 };
 $("#reload").onclick = () => load();
-setInterval(() => load(false), 30000);   // 朋友那邊建好的也會自己冒出來
-setInterval(pollJobs, 2000);
+// 朋友那邊建好的也會自己冒出來；分頁沒在看就不打
+setInterval(() => { if (!document.hidden) load(false); }, 30000);
 load();
 </script>
 </body>
