@@ -2,10 +2,10 @@
 
 用法（專案根目錄）：python -m LineBot.setup_richmenu
 
-用 Pillow 產生選單圖（2500x843，左右各半：搶票登記 / 真人專員），呼叫 LINE Rich Menu
+用 Pillow 產生選單圖（2500x843，整塊一顆「搶票登記」），呼叫 LINE Rich Menu
 API 建立 + 上傳圖片 + 設成全體客人預設選單。按鈕動作是 type=message，點擊會送出跟
-客人手打「搶票」／「專員」完全一樣的文字訊息，直接吃 LineBotWorker 現有的關鍵字比對
-（見 index.js 的 AGENT_KEYWORDS / TICKET_KEYWORDS），不用改 webhook 邏輯。
+客人手打「搶票」完全一樣的文字訊息，直接吃 LineBotWorker 現有的關鍵字比對
+（見 index.js 的 TICKET_KEYWORDS），不用改 webhook 邏輯。
 """
 import io
 import sys
@@ -30,12 +30,8 @@ def _headers(content_type: str | None = None) -> dict:
 
 
 def _build_image() -> bytes:
-    img = Image.new("RGB", (WIDTH, HEIGHT), "#ffffff")
+    img = Image.new("RGB", (WIDTH, HEIGHT), "#2e7dd7")
     draw = ImageDraw.Draw(img)
-
-    # 左半：搶票登記（藍）／右半：真人專員（橘）
-    draw.rectangle([0, 0, WIDTH // 2, HEIGHT], fill="#2e7dd7")
-    draw.rectangle([WIDTH // 2, 0, WIDTH, HEIGHT], fill="#e8823c")
 
     title_font = ImageFont.truetype(FONT_PATH, 100)
     sub_font = ImageFont.truetype(FONT_PATH, 48)
@@ -45,10 +41,8 @@ def _build_image() -> bytes:
         w, h = bbox[2] - bbox[0], bbox[3] - bbox[1]
         draw.text((cx - w / 2 - bbox[0], cy - h / 2 - bbox[1]), text, font=font, fill=fill)
 
-    center_text(WIDTH / 4, HEIGHT / 2 - 60, "搶票登記", title_font)
-    center_text(WIDTH / 4, HEIGHT / 2 + 90, "輸入姓名 + 演唱會", sub_font)
-    center_text(WIDTH * 3 / 4, HEIGHT / 2 - 60, "真人專員", title_font)
-    center_text(WIDTH * 3 / 4, HEIGHT / 2 + 90, "轉真人客服", sub_font)
+    center_text(WIDTH / 2, HEIGHT / 2 - 60, "搶票登記", title_font)
+    center_text(WIDTH / 2, HEIGHT / 2 + 90, "點我取得填寫表單", sub_font)
 
     buf = io.BytesIO()
     img.save(buf, format="PNG")
@@ -68,12 +62,8 @@ def main():
         "chatBarText": "點我開啟選單",
         "areas": [
             {
-                "bounds": {"x": 0, "y": 0, "width": WIDTH // 2, "height": HEIGHT},
+                "bounds": {"x": 0, "y": 0, "width": WIDTH, "height": HEIGHT},
                 "action": {"type": "message", "label": "搶票登記", "text": "搶票"},
-            },
-            {
-                "bounds": {"x": WIDTH // 2, "y": 0, "width": WIDTH // 2, "height": HEIGHT},
-                "action": {"type": "message", "label": "真人專員", "text": "專員"},
             },
         ],
     }
@@ -105,7 +95,7 @@ def main():
         print(f"[ERROR] 設定預設選單失敗 HTTP {res3.status_code}: {res3.text[:300]}")
         sys.exit(1)
 
-    print("[SETUP] 完成！客人的 LINE 聊天視窗底部現在會看到選單，點擊直接送出「搶票」／「專員」。")
+    print("[SETUP] 完成！客人的 LINE 聊天視窗底部現在會看到選單，點擊直接送出「搶票」。")
 
 
 if __name__ == "__main__":

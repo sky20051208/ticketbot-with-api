@@ -16,8 +16,8 @@
  *   LINE_CHANNEL_SECRET        驗 webhook 簽章用
  *   ADMIN_KEY                  webgui 打 /api/customers 要帶的密鑰，跟 config.py 的
  *                              LINE_WORKER_ADMIN_KEY 要一致
- *   OWNER_LINE_USER_ID         你自己的 LINE userId（選填）。有設的話，客人打「專員」
- *                              會額外 push 一則訊息通知你（取代本機版的 winsound 響鈴，
+ *   OWNER_LINE_USER_ID         你自己的 LINE userId（選填）。有設的話，客人填好搶票
+ *                              資料會額外 push 一則訊息通知你（取代本機版的 winsound 響鈴，
  *                              因為 Worker 跑在雲端、沒辦法讓你的電腦發出聲音）。
  *                              第一次部署時還不知道自己的 userId，可以自己傳訊息給
  *                              bot 一次，用 `wrangler tail` 看 console.log 印出的 userId，
@@ -26,12 +26,25 @@
 
 const MENU_TEXT =
   "您好！\n" +
-  "如果需要真人專員聯絡，請輸入「專員」\n" +
+  "請先告知要搶的演唱會\n" +
   "如果需要登記搶票，請輸入「搶票」";
+
+// 客人輸入「搶票」後回這張表，客人複製整段填好再傳回來。
+const FORM_TEXT =
+  "請幫我輸入資訊~(複製起來填寫)\n" +
+  "有任何疑問請先在這則訊息回覆''取消''";
+const FORM_TEMPLATE =
+  "適用甚麼登入呢?(臉書/fb/遠大帳號/寬宏帳號):\n" +
+  "帳號:\n" +
+  "密碼:\n" +
+  "價位/位置:\n" +
+  "張數:\n" +
+  "演唱會日期:\n" +
+  "是否同意清票時以全場隨機(是/否):\n" +
+  "備註:";
 
 // 用「包含」而非完全比對：容錯打字變化（多打字、簡繁體）。點 Rich Menu 按鈕送出的
 // 也是這些字（type=message），跟客人手打完全同一條路徑，不用另外處理 postback。
-const AGENT_KEYWORDS = ["專員", "专员", "客服", "真人"];
 const TICKET_KEYWORDS = ["搶票", "抢票", "登記", "登记"];
 const CANCEL_KEYWORDS = ["取消", "不要了"];
 
@@ -50,11 +63,13 @@ async function lineApi(env, method, path, payload) {
   });
 }
 
+// text 可以是字串或字串陣列（一次回多則，LINE 上限 5 則）
 async function reply(env, replyToken, text) {
   if (!replyToken) return;
+  const texts = Array.isArray(text) ? text : [text];
   const res = await lineApi(env, "POST", "/v2/bot/message/reply", {
     replyToken,
-    messages: [{ type: "text", text }],
+    messages: texts.map(t => ({ type: "text", text: t })),
   });
   if (res.status !== 200) {
     console.error(`[LINE] reply 失敗 HTTP ${res.status}: ${await res.text()}`);
@@ -139,78 +154,60 @@ async function handleEvent(env, ev) {
   }
   if (etype !== "message") return;
 
-  const pending = await getPending(env, userId);
-  // 真人客服模式：客人打過「專員」之後，bot 對這個人完全靜默（不回選單、不重複推播），
-  // 讓你直接在 LINE 官方帳號手動跟客人對話，不會被自動回覆蓋掉。客人重新輸入「搶票」
-  // 才會把 bot 拉回來繼續走登記流程；其餘一律不回應（包含再打一次「專員」）。
-  const inAgentMode = pending && pending.stage === "agent";
-
-  // 貼圖／圖片／位置等非文字訊息：LINE 上很常見，之前完全不回應會讓 bot 看起來壞掉，
-  // 但真人客服模式下要保持靜默。
-  if (!ev.message || ev.message.type !== "text") {
-    console.log(`[EVENT] non-text message userId=${userId} type=${ev.message && ev.message.type}`);
-    if (!inAgentMode) await reply(env, replyToken, MENU_TEXT);
-    return;
-  }
+  // 沒有真人專員模式了：bot 只處理「搶票 → 填表」，其餘訊息（客人說要搶哪場、問問題、
+  // 貼圖）一律不回，留給你在 LINE 官方帳號手動回 —— 不然每句話都被選單洗版。
+  if (etype !== "message" || !ev.message || ev.message.type !== "text") return;
 
   const text = (ev.message.text || "").trim();
   console.log(`[EVENT] message userId=${userId} text=${text}`);
   if (!text) return;
 
-  // 取消：優先權最高，任何狀態下（包含真人客服模式、登記到一半）都能跳出重來。
+  const pending = await getPending(env, userId);
+
+  // 取消：優先權最高，填表到一半也能跳出，之後的訊息就留給真人回。
   if (matchesAny(text, CANCEL_KEYWORDS)) {
     await clearPending(env, userId);
-    await reply(env, replyToken, "已取消。\n" + MENU_TEXT);
+    await reply(env, replyToken, "已取消，有任何疑問直接留言，我們會盡快回覆您！");
     return;
   }
 
-  if (inAgentMode) {
-    if (matchesAny(text, TICKET_KEYWORDS)) {
-      await setPending(env, userId, "name", null);
-      await reply(env, replyToken, "好的！請輸入您的姓名（搶到票會用這個名字聯繫、對帳；輸入「取消」可跳出）");
-    }
-    return;
-  }
-
-  if (matchesAny(text, AGENT_KEYWORDS)) {
-    await setPending(env, userId, "agent", null);
-    const name = await displayName(env, userId);
-    console.log(`[專員] ${name} (${userId}) 要求真人客服，請盡快聯繫！`);
-    await push(env, env.OWNER_LINE_USER_ID, `🔔 ${name} 要求真人客服，請盡快聯繫！`);
-    await reply(env, replyToken, "已通知專員，將盡快與您聯繫！");
+  // 填好的表單（貼回來的整段帶「帳號」「密碼」）。要先於搶票關鍵字判斷，
+  // 因為客人可能在備註裡寫到「搶票」。
+  if (pending && pending.stage === "form" && text.includes("帳號") && text.includes("密碼")) {
+    await clearPending(env, userId);
+    const fields = parseForm(text);
+    const concert = fields["演唱會日期"] || "";
+    // 姓名：舊資料有就沿用（之前登記的本名，對帳用），沒有才用 LINE 暱稱
+    const existing = await env.DB.prepare("SELECT name FROM customers WHERE user_id = ?")
+      .bind(userId).first();
+    const name = (existing && existing.name) || await displayName(env, userId);
+    const total = await upsertCustomer(env, userId, name, concert);
+    console.log(`[BIND] 姓名=${name} 演唱會日期=${concert} userId=${userId} 共 ${total} 位`);
+    // 只通知有人填好，不轉帳密（帳密留在聊天紀錄，不進 D1 / 不經推播）
+    await push(env, env.OWNER_LINE_USER_ID, `🔔 ${name} 填好搶票資料了，請到聊天室確認`);
+    await reply(env, replyToken,
+      "收到您的資料了！我們確認後會再跟您聯繫。\n搶到票會用這個 LINE 帳號通知您匯款，請留意訊息。");
     return;
   }
 
   if (matchesAny(text, TICKET_KEYWORDS)) {
-    await setPending(env, userId, "name", null);
-    await reply(env, replyToken, "好的！請輸入您的姓名（搶到票會用這個名字聯繫、對帳）");
+    await setPending(env, userId, "form", null);
+    await reply(env, replyToken, [FORM_TEXT, FORM_TEMPLATE]);
     return;
   }
+}
 
-  if (pending && pending.stage === "name") {
-    await setPending(env, userId, "concert", text);
-    await reply(env, replyToken, "收到！請輸入您想搶的演唱會名稱（輸入「取消」可跳出）");
-    return;
+// 「欄位:值」逐行拆開（半形 / 全形冒號都吃）。欄位名取括號前那段，
+// 例如「張數:」→ 張數、「是否同意清票時以全場隨機(是/否):」→ 是否同意清票時以全場隨機。
+function parseForm(text) {
+  const out = {};
+  for (const line of text.split(/\r?\n/)) {
+    const m = line.match(/^(.*?)[:：]\s*(.*)$/);
+    if (!m) continue;
+    const key = m[1].replace(/[(（].*$/, "").trim();
+    if (key) out[key] = m[2].trim();
   }
-  if (pending && pending.stage === "concert") {
-    const name = pending.name;
-    await clearPending(env, userId);
-
-    // 重複登記時要讓客人知道舊資料被取代了，不要默默蓋掉造成困惑。
-    const existing = await env.DB.prepare("SELECT concert FROM customers WHERE user_id = ?")
-      .bind(userId).first();
-    const replacedNote = (existing && existing.concert && existing.concert !== text)
-      ? `（原本登記的《${existing.concert}》已被取代）\n` : "";
-
-    const total = await upsertCustomer(env, userId, name, text);
-    console.log(`[BIND] 姓名=${name} 演唱會=${text} userId=${userId} 共 ${total} 位`);
-    await reply(env, replyToken,
-      `登記完成！\n姓名：${name}\n演唱會：${text}\n${replacedNote}` +
-      "搶到票會用這個 LINE 帳號通知您匯款，請留意訊息。");
-    return;
-  }
-
-  await reply(env, replyToken, MENU_TEXT);
+  return out;
 }
 
 // ---------- /api/customers（webgui 用） ----------
