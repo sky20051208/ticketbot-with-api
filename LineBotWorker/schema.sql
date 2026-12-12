@@ -5,7 +5,7 @@ CREATE TABLE IF NOT EXISTS customers (
   user_id TEXT PRIMARY KEY,
   name    TEXT NOT NULL,
   concert TEXT,
-  form    TEXT   -- 客人 LINE 填的表單 JSON（不含帳密），GUI 選客人時帶入卡片
+  form    TEXT   -- 客人 LINE 填的表單 JSON（含帳密，給本機 profile_web），GUI 選客人時帶入卡片
 );
 -- 舊資料庫補欄位（已有 form 欄會報 duplicate column，忽略即可）：
 --   wrangler d1 execute linebot-ticket-db --remote --command="ALTER TABLE customers ADD COLUMN form TEXT"

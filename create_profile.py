@@ -171,6 +171,8 @@ def main():
                         help="自訂登入起始 URL（覆蓋 --platform）")
     parser.add_argument("--fixed-ip", action="store_true",
                         help="同一個 --name 每次都拿同一個 proxy IP（預設每次跑都換新 IP）")
+    parser.add_argument("--wait-chrome", action="store_true",
+                        help="不等 Enter，Chrome 視窗關掉就結束（profile 網頁 profile_web 用）")
     args = parser.parse_args()
 
     login_url = args.url or PLATFORM_LOGIN[args.platform]
@@ -230,14 +232,22 @@ def main():
         print("     不代表失敗；只有「怎麼解都卡住」才是這組代理 IP 風評不好，")
         print("     直接同一行指令重跑一次就會換一個新 IP")
         print("  3. 登入完成後，關閉那個 Chrome 視窗")
-        print("  4. 回到這裡按 Enter")
+        if not args.wait_chrome:
+            print("  4. 回到這裡按 Enter")
     else:
         print(f"  1. 在開啟的 Chrome 視窗登入 {args.platform}（Google 登入也 OK）")
         print(f"     登入頁: {login_url}")
         print("  2. 登入完成後，關閉那個 Chrome 視窗")
-        print("  3. 回到這裡按 Enter")
+        if not args.wait_chrome:
+            print("  3. 回到這裡按 Enter")
     print("=" * 56)
-    input()
+    if args.wait_chrome:
+        # 網頁版沒有 terminal 可按 Enter：直接等 Chrome 主程序結束。
+        # 這支 process 要活著 —— proxy bridge 是本 process 的 daemon thread
+        print("[PROFILE] 等 Chrome 視窗關閉…", flush=True)
+        proc.wait()
+    else:
+        input()
 
     # 確保 Chrome 真的關了 — profile 資料夾不能被鎖著，bot 才能用
     if proc.poll() is None:

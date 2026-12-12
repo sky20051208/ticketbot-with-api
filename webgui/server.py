@@ -12,6 +12,7 @@ import os
 import platform
 import subprocess
 import sys
+import time
 from collections import deque
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -231,6 +232,64 @@ app.include_router(remote_router)
 @app.get("/")
 async def index():
     return FileResponse(STATIC_DIR / "index.html")
+
+
+# ---------- 建立登入 Profile 分頁（topbar「建立 Profile」開新分頁）----------
+# 取代每建一個帳號就重跑 create_profile.bat：按鈕 → 背景跑 `create_profile.py --wait-chrome`
+# （不用按 Enter，Chrome 視窗關掉就結束；那支 process 要活到 Chrome 關掉，proxy bridge 在它裡面）。
+# 頁面也列出客人 LINE 表單填的登入方式 / 帳號 / 密碼，方便照著登入。
+
+PROFILE_PLATFORMS = ["tixcraft", "kktix", "ticketplus", "kham", "ibon"]
+_profile_jobs: Dict[str, dict] = {}
+
+
+class ProfileCreateReq(BaseModel):
+    name: str
+    platform: str
+    fixed_ip: bool = False
+
+
+@app.get("/profiles")
+async def profiles_page():
+    return FileResponse(STATIC_DIR / "profiles.html")
+
+
+async def _profile_job_reader(key: str, proc: asyncio.subprocess.Process):
+    job = _profile_jobs[key]
+    async for raw in proc.stdout:
+        job["log"].append(raw.decode("utf-8", errors="replace").rstrip())
+    rc = await proc.wait()
+    job["status"] = "完成" if rc == 0 else f"失敗（exit {rc}）"
+
+
+@app.post("/api/profile_create")
+async def profile_create(req: ProfileCreateReq):
+    # 資料夾名：拿掉 Windows 不能用的字元
+    name = "".join(ch for ch in req.name if ch not in '\\/:*?"<>|').strip().strip(".")
+    if not name:
+        raise HTTPException(400, "名字不能空白")
+    if req.platform not in PROFILE_PLATFORMS:
+        raise HTTPException(400, f"平台要是 {PROFILE_PLATFORMS} 其中之一")
+    key = f"{req.platform}/{name}"
+    if key in _profile_jobs and _profile_jobs[key]["status"] == "登入中":
+        raise HTTPException(409, f"{key} 的 Chrome 還開著，先關掉那個視窗")
+    cmd = [sys.executable, "-u", str(PROJECT_DIR / "create_profile.py"),
+           "--name", name, "--platform", req.platform, "--wait-chrome"]
+    if req.fixed_ip:
+        cmd.append("--fixed-ip")
+    proc = await asyncio.create_subprocess_exec(
+        *cmd, cwd=str(PROJECT_DIR), stdin=asyncio.subprocess.DEVNULL,
+        stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT,
+        env=dict(os.environ, PYTHONIOENCODING="utf-8"))
+    _profile_jobs[key] = {"status": "登入中", "log": deque(maxlen=50), "started": time.time()}
+    asyncio.create_task(_profile_job_reader(key, proc))
+    return {"ok": True, "key": key}
+
+
+@app.get("/api/profile_jobs")
+async def profile_jobs():
+    items = sorted(_profile_jobs.items(), key=lambda kv: -kv[1]["started"])
+    return [{"key": k, "status": j["status"], "log": list(j["log"])[-6:]} for k, j in items]
 
 
 DEFAULT_BIND_OPTION = "(預設出口)"
