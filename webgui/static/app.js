@@ -111,6 +111,52 @@ function fillCustomerSelect(sel, currentUid) {
   sel.value = currentUid || "";
 }
 
+// 活動網址 → {platform, slug}。遠大 / 寬宏 / ibon 的引擎本身就吃整條網址，直接塞；
+// 拓元、KKTIX 要的是網址裡那段代碼。認不出來的平台：platform=null，slug 原樣給。
+function parseActivityUrl(raw) {
+  const url = (raw || "").trim();
+  let m;
+  if (/tixcraft\.com/i.test(url)) {
+    m = url.match(/\/activity\/(?:detail|game)\/([^/?#]+)/i);
+    return { platform: "TIXCRAFT", slug: m ? m[1] : url };
+  }
+  if (/kktix\.(com|cc)/i.test(url)) {
+    m = url.match(/\/events\/([^/?#]+)/i);
+    return { platform: "KKTIX", slug: m ? m[1] : url };
+  }
+  if (/ticketplus\.com\.tw/i.test(url)) return { platform: "TICKETPLUS", slug: url };
+  if (/kham\.com\.tw/i.test(url))       return { platform: "KHAM", slug: url };
+  if (/ibon\.com\.tw/i.test(url))       return { platform: "IBON", slug: url };
+  return { platform: null, slug: url };
+}
+
+// 客人 LINE 表單（Worker 的 parseForm 結果，key = 欄位名去掉括號）→ 卡片欄位
+function applyCustomerForm(card, form) {
+  const setVal = (sel, v, fire) => {
+    const el = card.querySelector(sel);
+    el.value = v;
+    if (fire) el.dispatchEvent(new Event("change"));
+  };
+  const url = form["活動網址"] || "";
+  if (url) {
+    const { platform, slug } = parseActivityUrl(url);
+    if (platform) setVal(".f-platform", platform, true);  // change → 重列該平台的 chrome profile
+    setVal(".f-slug", slug);
+  }
+  const qty = (form["張數"] || "").match(/\d+/);
+  if (qty) setVal(".f-qty", qty[0]);
+  const area = (form["價位/位置"] || "").replace(/[；，,、]/g, ";").trim();
+  if (area) {
+    setVal(".f-areamode", "關鍵字優先", true);            // change → 解鎖關鍵字欄
+    setVal(".f-area", area);
+  }
+  if (form["演唱會日期"]) setVal(".f-date", form["演唱會日期"]);
+  if (form["會員碼"]) setVal(".f-presale", form["會員碼"]);
+  const rnd = form["是否同意清票時以全場隨機"] || "";
+  if (/是|同意|好|ok/i.test(rnd) && !/否|不/.test(rnd)) setVal(".f-clearmode", "寬鬆");
+  else if (/否|不/.test(rnd)) setVal(".f-clearmode", "嚴格");
+}
+
 function renderGrid(items) {
   const grid = $("#grid");
 
@@ -165,7 +211,13 @@ function renderCard(item) {
                ? cfg.LOCAL_BIND_IP : DEFAULT_BIND_OPTION);
   const _custSel = card.querySelector(".f-lineuser");
   fillCustomerSelect(_custSel, cfg.LINE_USER_ID);
-  _custSel.addEventListener("change", () => scheduleSave(card));
+  _custSel.addEventListener("change", () => {
+    const c = CUSTOMERS.find(x => x.user_id === _custSel.value);
+    if (c && c.form && confirm(`用「${c.name}」在 LINE 填的資料帶入這張卡？\n（會覆蓋平台、活動、張數、關鍵字、日期、會員碼、清票模式）`)) {
+      applyCustomerForm(card, c.form);
+    }
+    scheduleSave(card);
+  });
   bindText  (card, ".f-fee",      cfg.TICKET_FEE);
   bindText  (card, ".f-cookie",   cfg.COOKIE);
 

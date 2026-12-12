@@ -140,11 +140,14 @@ async function clearPending(env, userId) {
   await env.DB.prepare("DELETE FROM pending WHERE user_id = ?").bind(userId).run();
 }
 
-async function upsertCustomer(env, userId, name, concert) {
+// form：客人填的表單（JSON 字串，已拿掉帳密）給 GUI 一鍵帶入卡片。
+// 傳 null（GUI 手動新增客人）時保留舊的，不要把客人填過的資料洗掉。
+async function upsertCustomer(env, userId, name, concert, form = null) {
   await env.DB.prepare(
-    "INSERT INTO customers (user_id, name, concert) VALUES (?, ?, ?) " +
-    "ON CONFLICT(user_id) DO UPDATE SET name = excluded.name, concert = excluded.concert"
-  ).bind(userId, name, concert).run();
+    "INSERT INTO customers (user_id, name, concert, form) VALUES (?, ?, ?, ?) " +
+    "ON CONFLICT(user_id) DO UPDATE SET name = excluded.name, concert = excluded.concert, " +
+    "form = COALESCE(excluded.form, customers.form)"
+  ).bind(userId, name, concert, form).run();
   const row = await env.DB.prepare("SELECT COUNT(*) AS n FROM customers").first();
   return row.n;
 }
@@ -192,7 +195,9 @@ async function handleEvent(env, ev) {
     const existing = await env.DB.prepare("SELECT name FROM customers WHERE user_id = ?")
       .bind(userId).first();
     const name = (existing && existing.name) || await displayName(env, userId);
-    const total = await upsertCustomer(env, userId, name, concert);
+    // 帳密不進 D1：只留在聊天紀錄
+    const { 帳號: _acc, 密碼: _pw, ...safe } = fields;
+    const total = await upsertCustomer(env, userId, name, concert, JSON.stringify(safe));
     console.log(`[BIND] 姓名=${name} 演唱會日期=${concert} userId=${userId} 共 ${total} 位`);
     // 只通知有人填好，不轉帳密（帳密留在聊天紀錄，不進 D1 / 不經推播）
     await push(env, env.OWNER_LINE_USER_ID, `🔔 ${name} 填好搶票資料了，請到聊天室確認`);
@@ -244,11 +249,13 @@ async function handleCustomersApi(env, request, url) {
 
   if (url.pathname === "/api/customers" && request.method === "GET") {
     const { results } = await env.DB.prepare(
-      "SELECT user_id, name, concert FROM customers ORDER BY name"
+      "SELECT user_id, name, concert, form FROM customers ORDER BY name"
     ).all();
-    return Response.json(results.map(r => (
-      { user_id: r.user_id, name: r.name, concert: r.concert || "" }
-    )));
+    return Response.json(results.map(r => {
+      let form = null;
+      try { form = r.form ? JSON.parse(r.form) : null; } catch (_) {}
+      return { user_id: r.user_id, name: r.name, concert: r.concert || "", form };
+    }));
   }
 
   if (url.pathname === "/api/customers" && request.method === "POST") {
