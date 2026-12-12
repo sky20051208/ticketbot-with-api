@@ -66,6 +66,7 @@ LINE_USER_ID = ""                # 這個 instance 對應客人的 LINE userId�
 LINE_SELF_USER_ID = ""           # 個人使用：填自己的 LINE userId，卡片「LINE通知」下拉會多一個「自己」，
                                  # 搶到票推一則簡短通知給自己（不含匯款資訊）。userId 在 LINE Developers Console
                                  # → 你的 channel → Basic settings 最下面「Your user ID」（U 開頭 33 字）
+OPERATOR_NAME = ""               # 「建立 Profile」完成時標在共用客人資料上的名字（例「阿翔」「朋友」），空 = 用電腦名
 TICKET_FEE = ""                  # 這個 instance 的搶票費（每個客人不同，GUI 卡片填）
 PAYMENT_INFO = "銀行代碼：\n帳號："  # 匯款資訊（訊息裡原樣顯示，填自己的收款帳戶）
 

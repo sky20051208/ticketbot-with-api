@@ -97,9 +97,9 @@ function guessPlatform(form) {
   return "tixcraft";
 }
 
-async function create(name, platform, fixed_ip) {
+async function create(name, platform, fixed_ip, user_id = "") {
   try {
-    await api("POST", "/api/profile_create", { name, platform, fixed_ip });
+    await api("POST", "/api/profile_create", { name, platform, fixed_ip, user_id });
     toast(`已開 Chrome：${PLAT_LABEL[platform]} / ${name}`);
     pollJobs();
   } catch (e) { alert("建立失敗：" + e.message); }
@@ -135,14 +135,20 @@ function renderCards(customers) {
     const nameIn = document.createElement("input"); nameIn.value = c.name; nameIn.style.width = "110px";
     const sel = document.createElement("select"); fillPlat(sel, guessPlatform(f));
     const badge = document.createElement("span");
+    // 共用 D1 的完成標記（你跟朋友兩邊都看得到）優先顯示誰建的；沒標記才看本機資料夾
     const upd = () => {
-      const has = (PROFILES[sel.value] || []).includes(nameIn.value.trim());
-      badge.className = "badge" + (has ? "" : " no");
-      badge.textContent = has ? "已建立" : "未建立";
+      const mark = (c.profiles || {})[sel.value];
+      const local = (PROFILES[sel.value] || []).includes(nameIn.value.trim());
+      badge.className = "badge" + (mark || local ? "" : " no");
+      badge.textContent = mark ? `建立完成（${mark.by}）` : local ? "本機已建立" : "未建立";
     };
     sel.onchange = upd; nameIn.oninput = upd; upd();
     const go = document.createElement("button"); go.textContent = "開 Chrome 登入";
-    go.onclick = () => create(nameIn.value.trim(), sel.value, false);
+    go.onclick = () => {
+      const mark = (c.profiles || {})[sel.value];
+      if (mark && !confirm(`${mark.by} 已經建立過這位客人的 ${PLAT_LABEL[sel.value]} 登入了，\n兩邊同時登入可能被鎖帳號，確定還要開？`)) return;
+      create(nameIn.value.trim(), sel.value, false, c.user_id);
+    };
     foot.append(nameIn, sel, badge, go);
     card.appendChild(foot);
     box.appendChild(card);
@@ -160,16 +166,15 @@ async function pollJobs() {
   const done = jobs.filter(j => j.status !== "登入中").length;
   if (done !== _lastDone) {
     _lastDone = done;
-    await loadProfiles();
-    document.querySelectorAll(".card input").forEach(i => i.dispatchEvent(new Event("input")));
+    await load(false);
   }
 }
 
-async function load() {
+async function load(withJobs = true) {
   await loadProfiles();
   try { renderCards(await api("GET", "/api/customers")); }
   catch (e) { $("#cards").innerHTML = `<span class="hint">讀不到客人資料：${esc(e.message)}</span>`; }
-  pollJobs();
+  if (withJobs) pollJobs();
 }
 
 fillPlat($("#m-plat"));
@@ -178,7 +183,8 @@ $("#m-go").onclick = () => {
   if (!n) return alert("先填帳號名");
   create(n, $("#m-plat").value, $("#m-fixed").checked);
 };
-$("#reload").onclick = load;
+$("#reload").onclick = () => load();
+setInterval(() => load(false), 30000);   // 朋友那邊建好的也會自己冒出來
 setInterval(pollJobs, 2000);
 load();
 </script>

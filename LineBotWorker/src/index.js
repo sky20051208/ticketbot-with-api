@@ -145,7 +145,7 @@ async function clearPending(env, userId) {
   await env.DB.prepare("DELETE FROM pending WHERE user_id = ?").bind(userId).run();
 }
 
-// form：客人填的表單（JSON 字串，含帳密）給 GUI 一鍵帶入卡片、profile_web 登入卡片。
+// form：客人填的表單（JSON 字串，含帳密）給 GUI 一鍵帶入卡片、「建立 Profile」分頁的登入卡片。
 // 傳 null（GUI 手動新增客人）時保留舊的，不要把客人填過的資料洗掉。
 async function upsertCustomer(env, userId, name, concert, form = null) {
   await env.DB.prepare(
@@ -200,7 +200,7 @@ async function handleEvent(env, ev) {
     const existing = await env.DB.prepare("SELECT name FROM customers WHERE user_id = ?")
       .bind(userId).first();
     const name = (existing && existing.name) || await displayName(env, userId);
-    // 帳密也存（本機 profile_web 登入卡片要用）；/api/customers 有 ADMIN_KEY 擋
+    // 帳密也存（webgui「建立 Profile」分頁要顯示）；/api/customers 有 ADMIN_KEY 擋
     const total = await upsertCustomer(env, userId, name, concert, JSON.stringify(fields));
     console.log(`[BIND] 姓名=${name} 演唱會日期=${concert} userId=${userId} 共 ${total} 位`);
     // 只通知有人填好，推播不帶帳密
@@ -277,6 +277,25 @@ async function handleCustomersApi(env, request, url) {
     return new Response("unauthorized", { status: 401 });
   }
 
+  // 建立 Profile 完成標記（你跟朋友共用這份 D1，兩邊都看得到誰建好了哪個平台）
+  // body: {platform, by}，存成 profiles = {platform: {by, at}}
+  const profMatch = url.pathname.match(/^\/api\/customers\/(.+)\/profile$/);
+  if (profMatch && request.method === "POST") {
+    const userId = decodeURIComponent(profMatch[1]);
+    const body = await request.json();
+    const platform = (body.platform || "").trim();
+    if (!platform) return new Response("platform required", { status: 400 });
+    const row = await env.DB.prepare("SELECT profiles FROM customers WHERE user_id = ?")
+      .bind(userId).first();
+    if (!row) return new Response("not found", { status: 404 });
+    let profiles = {};
+    try { profiles = row.profiles ? JSON.parse(row.profiles) : {}; } catch (_) {}
+    profiles[platform] = { by: (body.by || "").trim() || "?", at: Date.now() };
+    await env.DB.prepare("UPDATE customers SET profiles = ? WHERE user_id = ?")
+      .bind(JSON.stringify(profiles), userId).run();
+    return Response.json({ ok: true, profiles });
+  }
+
   const delMatch = url.pathname.match(/^\/api\/customers\/(.+)$/);
   if (delMatch && request.method === "DELETE") {
     const userId = decodeURIComponent(delMatch[1]);
@@ -288,13 +307,13 @@ async function handleCustomersApi(env, request, url) {
 
   if (url.pathname === "/api/customers" && request.method === "GET") {
     const { results } = await env.DB.prepare(
-      "SELECT user_id, name, concert, form FROM customers ORDER BY name"
+      "SELECT user_id, name, concert, form, profiles FROM customers ORDER BY name"
     ).all();
-    return Response.json(results.map(r => {
-      let form = null;
-      try { form = r.form ? JSON.parse(r.form) : null; } catch (_) {}
-      return { user_id: r.user_id, name: r.name, concert: r.concert || "", form };
-    }));
+    const parse = v => { try { return v ? JSON.parse(v) : null; } catch (_) { return null; } };
+    return Response.json(results.map(r => ({
+      user_id: r.user_id, name: r.name, concert: r.concert || "",
+      form: parse(r.form), profiles: parse(r.profiles) || {},
+    })));
   }
 
   if (url.pathname === "/api/customers" && request.method === "POST") {
