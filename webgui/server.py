@@ -10,6 +10,7 @@ import asyncio
 import json
 import os
 import platform
+import shutil
 import subprocess
 import sys
 import time
@@ -314,6 +315,74 @@ async def profile_create(req: ProfileCreateReq):
 async def profile_jobs():
     items = sorted(_profile_jobs.items(), key=lambda kv: -kv[1]["started"])
     return [{"key": k, "status": j["status"], "log": list(j["log"])[-6:]} for k, j in items]
+
+
+def _profile_path(plat: str, name: str) -> Optional[Path]:
+    """chrome_profiles/<平台>/<名字>；拓元另外認舊版扁平的 chrome_profiles/<名字>。
+    名字裡有路徑字元就拒絕（不讓 ../ 刪到別的地方）。"""
+    if plat not in PROFILE_PLATFORMS or not name or any(c in name for c in '\\/:*?"<>|') \
+            or name in (".", ".."):
+        return None
+    sub = CHROME_PROFILES_DIR / plat / name
+    if sub.is_dir():
+        return sub
+    flat = CHROME_PROFILES_DIR / name
+    if plat == "tixcraft" and name.lower() not in PLATFORM_SUBDIRS and flat.is_dir():
+        return flat
+    return None
+
+
+def _profile_users(plat: str, name: str) -> list:
+    """哪些卡片設定成用這個 profile（記憶體裡的設定，跟搶票頁看到的一致）。"""
+    out = []
+    for i, inst in sorted(instances.items()):
+        if inst.config.chrome_profile_map.get(plat.upper()) == name:
+            running = inst.proc is not None and inst.proc.returncode is None
+            out.append({"id": i, "running": running})
+    return out
+
+
+@app.get("/api/profile_list")
+async def profile_list():
+    """建立 Profile 分頁的「已建立的 Profile」清單（給刪除用）。"""
+    out = []
+    for plat in PROFILE_PLATFORMS:
+        names = [n for n in await list_chrome_profiles(plat) if n != MANUAL_COOKIE_OPTION]
+        for n in names:
+            p = _profile_path(plat, n)
+            if not p:
+                continue
+            job = _profile_jobs.get(f"{plat}/{n}")
+            out.append({
+                "platform": plat, "name": n,
+                "legacy": p.parent == CHROME_PROFILES_DIR,
+                "mtime": p.stat().st_mtime,
+                "users": _profile_users(plat, n),
+                "logging_in": bool(job and job["status"] == "登入中"),
+            })
+    return out
+
+
+class ProfileRef(BaseModel):
+    platform: str
+    name: str
+
+
+@app.post("/api/profile_delete")
+async def profile_delete(req: ProfileRef):
+    p = _profile_path(req.platform, req.name)
+    if not p:
+        raise HTTPException(404, "找不到這個 profile")
+    if any(u["running"] for u in _profile_users(req.platform, req.name)):
+        raise HTTPException(409, "有卡片正在用這個 profile 搶票，先 STOP 再刪")
+    job = _profile_jobs.get(f"{req.platform}/{req.name}")
+    if job and job["status"] == "登入中":
+        raise HTTPException(409, "這個 profile 的登入視窗還開著，先關掉")
+    try:
+        await asyncio.to_thread(shutil.rmtree, p)
+    except PermissionError:
+        raise HTTPException(409, "檔案被占用（Chrome 可能還開著這個 profile），關掉再刪")
+    return {"ok": True}
 
 
 @app.get("/api/profile_wait")
