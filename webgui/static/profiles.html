@@ -1,0 +1,186 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>建立登入 Profile</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: "Microsoft JhengHei", sans-serif; background: #15171c; color: #e6e6e6; }
+  header { padding: 14px 20px; background: #1f232b; display: flex; gap: 12px; align-items: center; }
+  header h1 { font-size: 18px; margin: 0; flex: 1; }
+  main { padding: 16px 20px; }
+  h2 { font-size: 15px; color: #9aa4b2; margin: 18px 0 8px; }
+  .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+  input, select { background: #0f1115; color: #e6e6e6; border: 1px solid #343a46; border-radius: 6px; padding: 6px 8px; font-size: 14px; }
+  button { background: #2e7dd7; color: #fff; border: 0; border-radius: 6px; padding: 6px 12px; font-size: 14px; cursor: pointer; }
+  button.ghost { background: #343a46; }
+  button:disabled { opacity: .5; cursor: default; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 12px; }
+  .card { background: #1f232b; border: 1px solid #2c313b; border-radius: 10px; padding: 12px; }
+  .card .name { font-size: 16px; font-weight: bold; }
+  .card .concert { font-size: 12px; color: #9aa4b2; word-break: break-all; margin: 2px 0 8px; }
+  .kv { display: grid; grid-template-columns: 70px 1fr auto; gap: 6px; align-items: center; font-size: 14px; margin: 4px 0; }
+  .kv .k { color: #9aa4b2; }
+  .kv .v { font-family: Consolas, monospace; word-break: break-all; }
+  .badge { font-size: 12px; padding: 2px 6px; border-radius: 4px; background: #2d6a3e; }
+  .badge.no { background: #6a4a2d; }
+  .foot { margin-top: 10px; display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+  .job { background: #1f232b; border-radius: 8px; padding: 8px 10px; margin-bottom: 6px; font-size: 13px; }
+  .job pre { margin: 4px 0 0; white-space: pre-wrap; color: #9aa4b2; font-size: 12px; }
+  .hint { font-size: 13px; color: #9aa4b2; }
+  .toast { position: fixed; bottom: 20px; right: 20px; background: #2d6a3e; padding: 8px 14px; border-radius: 6px; display: none; }
+</style>
+</head>
+<body>
+<header>
+  <h1>建立登入 Profile</h1>
+  <button class="ghost" id="reload">重新整理</button>
+</header>
+<main>
+  <h2>手動建立</h2>
+  <div class="row">
+    <input id="m-name" placeholder="帳號名（資料夾名）">
+    <select id="m-plat"></select>
+    <label class="hint"><input type="checkbox" id="m-fixed"> 固定 IP</label>
+    <button id="m-go">開 Chrome 登入</button>
+  </div>
+  <div class="hint" style="margin-top:6px">登入完把那個 Chrome 視窗關掉就存好了；回搶票頁重整，卡片下拉就會出現。</div>
+
+  <h2>進行中 / 最近</h2>
+  <div id="jobs"><span class="hint">（沒有）</span></div>
+
+  <h2>客人登入資料（LINE 表單）</h2>
+  <div class="grid" id="cards"></div>
+</main>
+<div class="toast" id="toast"></div>
+
+<script>
+const PLATS = ["tixcraft", "kktix", "ticketplus", "kham", "ibon"];
+const PLAT_LABEL = { tixcraft: "拓元", kktix: "KKTIX", ticketplus: "遠大", kham: "寬宏", ibon: "ibon" };
+const $ = s => document.querySelector(s);
+let PROFILES = {};   // {平台: [profile 名...]}
+
+async function api(method, path, body) {
+  const r = await fetch(path, { method, headers: { "Content-Type": "application/json" },
+                                body: body ? JSON.stringify(body) : undefined });
+  if (!r.ok) throw new Error((await r.json().catch(() => ({}))).detail || r.status);
+  return r.json();
+}
+function toast(msg) {
+  const t = $("#toast"); t.textContent = msg; t.style.display = "block";
+  clearTimeout(t._h); t._h = setTimeout(() => t.style.display = "none", 1500);
+}
+function fillPlat(sel, val) {
+  sel.innerHTML = PLATS.map(p => `<option value="${p}">${PLAT_LABEL[p]}</option>`).join("");
+  sel.value = val || "tixcraft";
+}
+function esc(s) { return String(s ?? "").replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c])); }
+
+async function loadProfiles() {
+  const entries = await Promise.all(PLATS.map(p =>
+    api("GET", `/api/chrome_profiles?platform=${p}`).then(l => [p, l]).catch(() => [p, []])));
+  PROFILES = Object.fromEntries(entries);
+}
+
+// 平台：活動網址優先，其次登入方式寫的「遠大帳號 / 寬宏帳號」
+function guessPlatform(form) {
+  const url = form["活動網址"] || "";
+  if (/tixcraft\.com/i.test(url)) return "tixcraft";
+  if (/kktix\.(com|cc)/i.test(url)) return "kktix";
+  if (/ticketplus\.com\.tw/i.test(url)) return "ticketplus";
+  if (/kham\.com\.tw/i.test(url)) return "kham";
+  if (/ibon\.com\.tw/i.test(url)) return "ibon";
+  const how = form["登入方式"] || "";
+  if (/遠大/.test(how)) return "ticketplus";
+  if (/寬宏/.test(how)) return "kham";
+  return "tixcraft";
+}
+
+async function create(name, platform, fixed_ip) {
+  try {
+    await api("POST", "/api/profile_create", { name, platform, fixed_ip });
+    toast(`已開 Chrome：${PLAT_LABEL[platform]} / ${name}`);
+    pollJobs();
+  } catch (e) { alert("建立失敗：" + e.message); }
+}
+
+function kvRow(k, v) {
+  const row = document.createElement("div"); row.className = "kv";
+  row.innerHTML = `<span class="k">${esc(k)}</span><span class="v">${esc(v || "—")}</span>`;
+  const b = document.createElement("button"); b.className = "ghost"; b.textContent = "複製";
+  b.disabled = !v;
+  b.onclick = () => navigator.clipboard.writeText(v).then(() => toast(`已複製${k}`));
+  row.appendChild(b);
+  return row;
+}
+
+function renderCards(customers) {
+  const box = $("#cards"); box.innerHTML = "";
+  const withForm = customers.filter(c => c.form);
+  if (!withForm.length) {
+    box.innerHTML = '<span class="hint">還沒有客人用 LINE 表單登記（舊登記的客人沒有帳密資料）</span>';
+    return;
+  }
+  for (const c of withForm) {
+    const f = c.form;
+    const card = document.createElement("div"); card.className = "card";
+    card.innerHTML = `<div class="name">${esc(c.name)}</div><div class="concert">${esc(c.concert)}</div>`;
+    card.appendChild(kvRow("登入方式", f["登入方式"]));
+    card.appendChild(kvRow("帳號", f["帳號"]));
+    card.appendChild(kvRow("密碼", f["密碼"]));
+    card.appendChild(kvRow("活動網址", f["活動網址"]));
+
+    const foot = document.createElement("div"); foot.className = "foot";
+    const nameIn = document.createElement("input"); nameIn.value = c.name; nameIn.style.width = "110px";
+    const sel = document.createElement("select"); fillPlat(sel, guessPlatform(f));
+    const badge = document.createElement("span");
+    const upd = () => {
+      const has = (PROFILES[sel.value] || []).includes(nameIn.value.trim());
+      badge.className = "badge" + (has ? "" : " no");
+      badge.textContent = has ? "已建立" : "未建立";
+    };
+    sel.onchange = upd; nameIn.oninput = upd; upd();
+    const go = document.createElement("button"); go.textContent = "開 Chrome 登入";
+    go.onclick = () => create(nameIn.value.trim(), sel.value, false);
+    foot.append(nameIn, sel, badge, go);
+    card.appendChild(foot);
+    box.appendChild(card);
+  }
+}
+
+let _lastDone = 0;
+async function pollJobs() {
+  const jobs = await api("GET", "/api/profile_jobs").catch(() => []);
+  const box = $("#jobs");
+  if (!jobs.length) { box.innerHTML = '<span class="hint">（沒有）</span>'; return; }
+  box.innerHTML = jobs.map(j => `<div class="job"><b>${esc(j.key)}</b> — ${esc(j.status)}
+    <pre>${esc(j.log.join("\n"))}</pre></div>`).join("");
+  // 有新完成的就更新「已建立」標籤
+  const done = jobs.filter(j => j.status !== "登入中").length;
+  if (done !== _lastDone) {
+    _lastDone = done;
+    await loadProfiles();
+    document.querySelectorAll(".card input").forEach(i => i.dispatchEvent(new Event("input")));
+  }
+}
+
+async function load() {
+  await loadProfiles();
+  try { renderCards(await api("GET", "/api/customers")); }
+  catch (e) { $("#cards").innerHTML = `<span class="hint">讀不到客人資料：${esc(e.message)}</span>`; }
+  pollJobs();
+}
+
+fillPlat($("#m-plat"));
+$("#m-go").onclick = () => {
+  const n = $("#m-name").value.trim();
+  if (!n) return alert("先填帳號名");
+  create(n, $("#m-plat").value, $("#m-fixed").checked);
+};
+$("#reload").onclick = load;
+setInterval(pollJobs, 2000);
+load();
+</script>
+</body>
+</html>

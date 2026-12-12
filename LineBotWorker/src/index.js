@@ -145,7 +145,7 @@ async function clearPending(env, userId) {
   await env.DB.prepare("DELETE FROM pending WHERE user_id = ?").bind(userId).run();
 }
 
-// form：客人填的表單（JSON 字串，已拿掉帳密）給 GUI 一鍵帶入卡片。
+// form：客人填的表單（JSON 字串，含帳密）給 GUI 一鍵帶入卡片、profile_web 登入卡片。
 // 傳 null（GUI 手動新增客人）時保留舊的，不要把客人填過的資料洗掉。
 async function upsertCustomer(env, userId, name, concert, form = null) {
   await env.DB.prepare(
@@ -200,11 +200,10 @@ async function handleEvent(env, ev) {
     const existing = await env.DB.prepare("SELECT name FROM customers WHERE user_id = ?")
       .bind(userId).first();
     const name = (existing && existing.name) || await displayName(env, userId);
-    // 帳密不進 D1：只留在聊天紀錄
-    const { 帳號: _acc, 密碼: _pw, ...safe } = fields;
-    const total = await upsertCustomer(env, userId, name, concert, JSON.stringify(safe));
+    // 帳密也存（本機 profile_web 登入卡片要用）；/api/customers 有 ADMIN_KEY 擋
+    const total = await upsertCustomer(env, userId, name, concert, JSON.stringify(fields));
     console.log(`[BIND] 姓名=${name} 演唱會日期=${concert} userId=${userId} 共 ${total} 位`);
-    // 只通知有人填好，不轉帳密（帳密留在聊天紀錄，不進 D1 / 不經推播）
+    // 只通知有人填好，推播不帶帳密
     await push(env, env.OWNER_LINE_USER_ID, `🔔 ${name} 填好搶票資料了，請到聊天室確認`);
     await reply(env, replyToken,
       "收到您的資料了！我們確認後會再跟您聯繫。\n搶到票會用這個 LINE 帳號通知您匯款，請留意訊息。");
@@ -225,7 +224,8 @@ function parseForm(text) {
   for (const line of text.split(/\r?\n/)) {
     const m = line.match(/^(.*?)[:：]\s*(.*)$/);
     if (!m) continue;
-    const key = m[1].replace(/[(（].*$/, "").trim();
+    let key = m[1].replace(/[(（].*$/, "").trim();
+    if (key.includes("登入")) key = "登入方式";   // 「適用甚麼登入呢?」問句當 key 太醜
     if (key) out[key] = m[2].trim();
   }
   return out;
