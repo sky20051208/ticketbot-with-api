@@ -1,0 +1,17 @@
+@echo off
+cd /d "%~dp0"
+
+if not exist ".venv\Scripts\python.exe" goto NO_VENV
+
+echo Updating TicketBot from the newest TicketBot*.zip ...
+echo (chrome_profiles / profiles / config_local.py are kept)
+echo.
+".venv\Scripts\python.exe" update.py %*
+echo.
+pause
+exit /b 0
+
+:NO_VENV
+echo [ERROR] Not installed yet. Please double-click setup.bat first.
+pause
+exit /b 1

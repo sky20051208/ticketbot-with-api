@@ -100,3 +100,11 @@ LOCAL_BIND_IP = ""
 
 # --- 系統路徑 ---
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+
+# --- 個人覆寫（config_local.py，不進 git、不進朋友版 zip）---
+# 朋友版更新會整份蓋掉 config.py，自己改過的設定（OPERATOR_NAME、proxy…）寫在
+# config_local.py 才不會被洗掉。這裡有的變數會蓋掉上面的值；GUI 卡片的設定照樣再蓋它。
+try:
+    from config_local import *  # noqa: F401,F403
+except ImportError:
+    pass

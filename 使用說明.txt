@@ -27,6 +27,15 @@
 3. 等它跑完——黑窗顯示「Setup complete!」就 OK
 4. 之後不用再跑 setup.bat（除非要更新套件）
 
+更新到新版（不用刪資料夾，登入好的帳號都會留著）：
+  1. 把新的 TicketBot_朋友版.zip 放進這個資料夾（或放在「下載」也行）
+  2. 雙擊 update.bat
+  它只會覆蓋程式檔，chrome_profiles（登入狀態）、profiles（卡片設定）、
+  config_local.py（自己的設定）都不會動。
+  ※ 千萬不要「刪掉整個資料夾再解壓」—— 那樣 chrome_profiles 會一起不見，要全部重登。
+  ※ 自己改的設定（例如 OPERATOR_NAME）請寫在 config_local.py，不要改 config.py，
+    config.py 每次更新都會被新版蓋掉。config_local.py 寫法：OPERATOR_NAME = "你的名字"
+
 如果中途出現紅色 [ERROR]，截圖訊息問給你檔案的人。
 
 
