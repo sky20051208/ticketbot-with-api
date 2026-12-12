@@ -247,6 +247,26 @@ class ProfileCreateReq(BaseModel):
     name: str
     platform: str
     fixed_ip: bool = False
+    user_id: str = ""   # 從客人卡片建的才有：完成後到共用 D1 標記「這位客人這個平台建好了」
+
+
+def _operator_name() -> str:
+    """標記「誰建的」：config.OPERATOR_NAME 有填用它（例如「阿翔」「朋友」），沒填用電腦名。
+    getattr：舊的 config.py（gitignored）可能沒這欄。"""
+    return str(getattr(config, "OPERATOR_NAME", "") or "").strip() or platform.node() or "?"
+
+
+def _mark_profile_created(user_id: str, plat: str) -> str:
+    if not config.LINE_WORKER_URL:
+        return "（沒設 LINE_WORKER_URL，不標記）"
+    try:
+        res = requests.post(
+            f"{config.LINE_WORKER_URL}/api/customers/{requests.utils.quote(user_id, safe='')}/profile",
+            headers=_worker_headers(),
+            data=json.dumps({"platform": plat, "by": _operator_name()}), timeout=8)
+        return "已標記建立完成" if res.status_code == 200 else f"標記失敗 HTTP {res.status_code}"
+    except requests.RequestException as e:
+        return f"標記失敗：{e}"
 
 
 @app.get("/profiles")
@@ -254,12 +274,14 @@ async def profiles_page():
     return FileResponse(STATIC_DIR / "profiles.html")
 
 
-async def _profile_job_reader(key: str, proc: asyncio.subprocess.Process):
+async def _profile_job_reader(key: str, proc: asyncio.subprocess.Process, user_id: str, plat: str):
     job = _profile_jobs[key]
     async for raw in proc.stdout:
         job["log"].append(raw.decode("utf-8", errors="replace").rstrip())
     rc = await proc.wait()
     job["status"] = "完成" if rc == 0 else f"失敗（exit {rc}）"
+    if rc == 0 and user_id:
+        job["log"].append("[MARK] " + await asyncio.to_thread(_mark_profile_created, user_id, plat))
 
 
 @app.post("/api/profile_create")
@@ -282,7 +304,7 @@ async def profile_create(req: ProfileCreateReq):
         stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT,
         env=dict(os.environ, PYTHONIOENCODING="utf-8"))
     _profile_jobs[key] = {"status": "登入中", "log": deque(maxlen=50), "started": time.time()}
-    asyncio.create_task(_profile_job_reader(key, proc))
+    asyncio.create_task(_profile_job_reader(key, proc, req.user_id.strip(), req.platform))
     return {"ok": True, "key": key}
 
 
