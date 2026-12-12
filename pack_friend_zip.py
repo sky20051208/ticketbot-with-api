@@ -27,6 +27,8 @@ FILES = [
     "setup.bat",
     "start.bat",
     "timeWatcher.py",
+    "update.bat",       # 一鍵更新：新 zip 蓋上來，保留 chrome_profiles / profiles / config_local.py
+    "update.py",
     "使用說明.txt",
     "captchaAI/__init__.py",
     "captchaAI/predict.py",

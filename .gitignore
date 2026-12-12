@@ -54,6 +54,7 @@ LineBotWorker/.dev.vars
 
 # 本機真實設定（含 API token / proxy 密碼 / 銀行帳號等機密）；改用 config.py.example 當範本
 config.py
+config_local.py
 
 # 掃描器快取（scanner/，純本機暫存）
 scanner/.cache.json
