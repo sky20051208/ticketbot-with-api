@@ -1,59 +1,73 @@
 <!DOCTYPE html>
 <html lang="zh-Hant">
 <head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>建立登入 Profile</title>
-<style>
-  * { box-sizing: border-box; }
-  body { margin: 0; font-family: "Microsoft JhengHei", sans-serif; background: #15171c; color: #e6e6e6; }
-  header { padding: 14px 20px; background: #1f232b; display: flex; gap: 12px; align-items: center; }
-  header h1 { font-size: 18px; margin: 0; flex: 1; }
-  main { padding: 16px 20px; }
-  h2 { font-size: 15px; color: #9aa4b2; margin: 18px 0 8px; }
-  .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
-  input, select { background: #0f1115; color: #e6e6e6; border: 1px solid #343a46; border-radius: 6px; padding: 6px 8px; font-size: 14px; }
-  button { background: #2e7dd7; color: #fff; border: 0; border-radius: 6px; padding: 6px 12px; font-size: 14px; cursor: pointer; }
-  button.ghost { background: #343a46; }
-  button:disabled { opacity: .5; cursor: default; }
-  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 12px; }
-  .card { background: #1f232b; border: 1px solid #2c313b; border-radius: 10px; padding: 12px; }
-  .card .name { font-size: 16px; font-weight: bold; }
-  .card .concert { font-size: 12px; color: #9aa4b2; word-break: break-all; margin: 2px 0 8px; }
-  .kv { display: grid; grid-template-columns: 70px 1fr auto; gap: 6px; align-items: center; font-size: 14px; margin: 4px 0; }
-  .kv .k { color: #9aa4b2; }
-  .kv .v { font-family: Consolas, monospace; word-break: break-all; }
-  .badge { font-size: 12px; padding: 2px 6px; border-radius: 4px; background: #2d6a3e; }
-  .badge.no { background: #6a4a2d; }
-  .foot { margin-top: 10px; display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
-  .job { background: #1f232b; border-radius: 8px; padding: 8px 10px; margin-bottom: 6px; font-size: 13px; }
-  .job pre { margin: 4px 0 0; white-space: pre-wrap; color: #9aa4b2; font-size: 12px; }
-  .hint { font-size: 13px; color: #9aa4b2; }
-  .toast { position: fixed; bottom: 20px; right: 20px; background: #2d6a3e; padding: 8px 14px; border-radius: 6px; display: none; }
-</style>
+  <meta charset="UTF-8">
+  <title>建立 PROFILE · MINECRAFT TICKET BOT</title>
+  <link rel="stylesheet" href="/static/style.css">
+  <style>
+    /* 只放這頁特有的；配色 / 按鈕 / 輸入框 / 卡片都吃 webgui 的 style.css */
+    .page { padding: 10px; display: flex; flex-direction: column; gap: 12px; }
+    .section-title { font-size: 13px; font-weight: bold; color: var(--mc-yellow);
+      text-shadow: 2px 2px 0 var(--bevel-dark); margin: 4px 2px 0; }
+    .card.wide { width: 100%; }
+    .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+    .hint { color: var(--text-dim); font-size: 11px; font-weight: bold; }
+    #cards { display: flex; flex-wrap: wrap; gap: 12px; }
+    #cards .card { width: 440px; }
+    .concert { color: var(--diamond); font-size: 11px; word-break: break-all; }
+    .kv { display: grid; grid-template-columns: 72px 1fr auto; gap: 6px; align-items: center; }
+    .kv .k { font-size: 11px; font-weight: bold; color: var(--text-dim); }
+    .kv .v { background: #000; border: 2px solid var(--bevel-dark); padding: 4px 6px;
+      font-size: 12px; word-break: break-all; user-select: text; min-height: 26px; }
+    .kv .btn { padding: 4px 8px; font-size: 11px; }
+    .btn:disabled { opacity: 0.4; cursor: not-allowed; }
+    .badge { font-size: 11px; font-weight: bold; padding: 3px 6px; border: 2px solid var(--stone-shadow);
+      background: var(--grass); white-space: nowrap; }
+    .badge.no { background: var(--dirt); }
+    .log-box.jobs { height: 180px; }
+    .log { white-space: pre-wrap; }
+    .toast { position: fixed; bottom: 20px; right: 20px; z-index: 200; display: none;
+      background: var(--grass); border: 3px solid var(--stone-shadow); padding: 8px 14px;
+      font-size: 12px; font-weight: bold;
+      box-shadow: inset 2px 2px 0 rgba(255,255,255,0.45), inset -2px -2px 0 rgba(0,0,0,0.45); }
+  </style>
 </head>
 <body>
-<header>
-  <h1>建立登入 Profile</h1>
-  <button class="ghost" id="reload">重新整理</button>
-</header>
-<main>
-  <h2>手動建立</h2>
-  <div class="row">
-    <input id="m-name" placeholder="帳號名（資料夾名）">
-    <select id="m-plat"></select>
-    <label class="hint"><input type="checkbox" id="m-fixed"> 固定 IP</label>
-    <button id="m-go">開 Chrome 登入</button>
-  </div>
-  <div class="hint" style="margin-top:6px">登入完把那個 Chrome 視窗關掉就存好了；回搶票頁重整，卡片下拉就會出現。</div>
+  <header class="topbar">
+    <div class="logo">
+      <div class="block-icon"></div>
+      <div class="title-stack">
+        <div class="title">MINECRAFT</div>
+        <div class="subtitle">P R O F I L E &nbsp;·&nbsp; 建 立 登 入</div>
+      </div>
+    </div>
+    <div class="controls">
+      <button id="reload" class="btn btn-cyan">重新整理</button>
+    </div>
+  </header>
 
-  <h2>進行中 / 最近</h2>
-  <div id="jobs"><span class="hint">（沒有）</span></div>
+  <main class="page">
+    <div class="card wide"><div class="card-inner">
+      <div class="card-head"><div class="diamond"></div><span class="card-name">手動建立</span></div>
+      <div class="divider"></div>
+      <div class="row">
+        <input id="m-name" class="fld" style="width:200px" placeholder="帳號名（資料夾名）">
+        <select id="m-plat" class="fld select-narrow"></select>
+        <label class="check"><input type="checkbox" id="m-fixed"> 固定 IP</label>
+        <button id="m-go" class="btn btn-green">開 Chrome 登入</button>
+      </div>
+      <div class="hint">登入完把那個 Chrome 視窗關掉就存好了；回搶票頁重整，卡片下拉就會出現。</div>
+    </div></div>
 
-  <h2>客人登入資料（LINE 表單）</h2>
-  <div class="grid" id="cards"></div>
-</main>
-<div class="toast" id="toast"></div>
+    <div class="log-box jobs">
+      <div class="log-head"><span class="term-dot"></span><span class="term-title">進行中 / 最近</span></div>
+      <pre class="log" id="jobs">（沒有）</pre>
+    </div>
+
+    <div class="section-title">客人登入資料（LINE 表單）</div>
+    <div id="cards"></div>
+  </main>
+  <div class="toast" id="toast"></div>
 
 <script>
 const PLATS = ["tixcraft", "kktix", "ticketplus", "kham", "ibon"];
@@ -101,14 +115,14 @@ async function create(name, platform, fixed_ip, user_id = "") {
   try {
     await api("POST", "/api/profile_create", { name, platform, fixed_ip, user_id });
     toast(`已開 Chrome：${PLAT_LABEL[platform]} / ${name}`);
-    pollJobs();
+    refreshJobs();
   } catch (e) { alert("建立失敗：" + e.message); }
 }
 
 function kvRow(k, v) {
   const row = document.createElement("div"); row.className = "kv";
   row.innerHTML = `<span class="k">${esc(k)}</span><span class="v">${esc(v || "—")}</span>`;
-  const b = document.createElement("button"); b.className = "ghost"; b.textContent = "複製";
+  const b = document.createElement("button"); b.className = "btn"; b.textContent = "複製";
   b.disabled = !v;
   b.onclick = () => navigator.clipboard.writeText(v).then(() => toast(`已複製${k}`));
   row.appendChild(b);
@@ -124,16 +138,22 @@ function renderCards(customers) {
   }
   for (const c of withForm) {
     const f = c.form;
-    const card = document.createElement("div"); card.className = "card";
-    card.innerHTML = `<div class="name">${esc(c.name)}</div><div class="concert">${esc(c.concert)}</div>`;
+    const outer = document.createElement("div"); outer.className = "card";
+    const card = document.createElement("div"); card.className = "card-inner";
+    outer.appendChild(card);
+    card.innerHTML = `<div class="card-head"><div class="diamond"></div>
+      <span class="card-name">${esc(c.name)}</span></div>
+      <div class="concert">${esc(c.concert)}</div><div class="divider"></div>`;
     card.appendChild(kvRow("登入方式", f["登入方式"]));
     card.appendChild(kvRow("帳號", f["帳號"]));
     card.appendChild(kvRow("密碼", f["密碼"]));
     card.appendChild(kvRow("活動網址", f["活動網址"]));
 
-    const foot = document.createElement("div"); foot.className = "foot";
-    const nameIn = document.createElement("input"); nameIn.value = c.name; nameIn.style.width = "110px";
-    const sel = document.createElement("select"); fillPlat(sel, guessPlatform(f));
+    const foot = document.createElement("div"); foot.className = "row";
+    const nameIn = document.createElement("input"); nameIn.className = "fld";
+    nameIn.value = c.name; nameIn.style.width = "100px";
+    const sel = document.createElement("select"); sel.className = "fld select-narrow";
+    fillPlat(sel, guessPlatform(f));
     const badge = document.createElement("span");
     // 共用 D1 的完成標記（你跟朋友兩邊都看得到）優先顯示誰建的；沒標記才看本機資料夾
     const upd = () => {
@@ -143,7 +163,7 @@ function renderCards(customers) {
       badge.textContent = mark ? `建立完成（${mark.by}）` : local ? "本機已建立" : "未建立";
     };
     sel.onchange = upd; nameIn.oninput = upd; upd();
-    const go = document.createElement("button"); go.textContent = "開 Chrome 登入";
+    const go = document.createElement("button"); go.className = "btn btn-green"; go.textContent = "開 Chrome 登入";
     go.onclick = () => {
       const mark = (c.profiles || {})[sel.value];
       if (mark && !confirm(`${mark.by} 已經建立過這位客人的 ${PLAT_LABEL[sel.value]} 登入了，\n兩邊同時登入可能被鎖帳號，確定還要開？`)) return;
@@ -151,35 +171,46 @@ function renderCards(customers) {
     };
     foot.append(nameIn, sel, badge, go);
     card.appendChild(foot);
-    box.appendChild(card);
+    box.appendChild(outer);
   }
 }
 
-// 只有「有 Chrome 登入中」才每 2 秒問一次，全部完成就停（不然沒事也一直洗 server log）。
-// 按「開 Chrome 登入」會再叫醒它。
-let _lastDone = 0;
-let _jobTimer = null;
-async function pollJobs() {
-  clearTimeout(_jobTimer); _jobTimer = null;
-  const jobs = await api("GET", "/api/profile_jobs").catch(() => []);
+// 不輪詢：每個登入中的工作掛一個 /api/profile_wait，server 等 Chrome 關掉才回（= 完成通知）
+const _waiting = new Set();
+function renderJobs(jobs) {
   const box = $("#jobs");
-  if (!jobs.length) { box.innerHTML = '<span class="hint">（沒有）</span>'; return; }
-  box.innerHTML = jobs.map(j => `<div class="job"><b>${esc(j.key)}</b> — ${esc(j.status)}
-    <pre>${esc(j.log.join("\n"))}</pre></div>`).join("");
-  // 有新完成的就更新「已建立」標籤
-  const done = jobs.filter(j => j.status !== "登入中").length;
-  if (done !== _lastDone) {
-    _lastDone = done;
-    await load(false);
-  }
-  if (jobs.some(j => j.status === "登入中")) _jobTimer = setTimeout(pollJobs, 2000);
+  if (!jobs.length) { box.textContent = "（沒有）"; return; }
+  box.innerHTML = jobs.map(j => {
+    const cls = j.status === "登入中" ? "log-timer" : j.status === "完成" ? "log-info" : "log-err";
+    return `<span class="${cls}">■ ${esc(j.key)} — ${esc(j.status)}</span>\n` +
+           esc(j.log.slice(-3).join("\n"));
+  }).join("\n\n");
+}
+async function waitJob(key) {
+  if (_waiting.has(key)) return;
+  _waiting.add(key);
+  try {
+    let r;
+    do { r = await api("GET", `/api/profile_wait?key=${encodeURIComponent(key)}`); }
+    while (r.status === "登入中");          // 掛滿 10 分鐘還沒關 Chrome → 再掛一次
+    toast(`${r.key}：${r.status}`);
+  } catch (_) {}
+  _waiting.delete(key);
+  await refreshJobs();
+  await load(false);                        // 更新「建立完成」標籤
+}
+async function refreshJobs() {
+  const jobs = await api("GET", "/api/profile_jobs").catch(() => []);
+  renderJobs(jobs);
+  // 開分頁 / 重新整理時，接上還在登入中的工作
+  jobs.filter(j => j.status === "登入中").forEach(j => waitJob(j.key));
 }
 
 async function load(withJobs = true) {
   await loadProfiles();
   try { renderCards(await api("GET", "/api/customers")); }
   catch (e) { $("#cards").innerHTML = `<span class="hint">讀不到客人資料：${esc(e.message)}</span>`; }
-  if (withJobs) pollJobs();
+  if (withJobs) refreshJobs();
 }
 
 fillPlat($("#m-plat"));

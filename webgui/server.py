@@ -282,6 +282,7 @@ async def _profile_job_reader(key: str, proc: asyncio.subprocess.Process, user_i
     job["status"] = "完成" if rc == 0 else f"失敗（exit {rc}）"
     if rc == 0 and user_id:
         job["log"].append("[MARK] " + await asyncio.to_thread(_mark_profile_created, user_id, plat))
+    job["done"].set()   # 叫醒等在 /api/profile_wait 的瀏覽器（標記寫完才叫，前端重抓才看得到）
 
 
 @app.post("/api/profile_create")
@@ -303,7 +304,8 @@ async def profile_create(req: ProfileCreateReq):
         *cmd, cwd=str(PROJECT_DIR), stdin=asyncio.subprocess.DEVNULL,
         stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT,
         env=dict(os.environ, PYTHONIOENCODING="utf-8"))
-    _profile_jobs[key] = {"status": "登入中", "log": deque(maxlen=50), "started": time.time()}
+    _profile_jobs[key] = {"status": "登入中", "log": deque(maxlen=50), "started": time.time(),
+                          "done": asyncio.Event()}
     asyncio.create_task(_profile_job_reader(key, proc, req.user_id.strip(), req.platform))
     return {"ok": True, "key": key}
 
@@ -312,6 +314,20 @@ async def profile_create(req: ProfileCreateReq):
 async def profile_jobs():
     items = sorted(_profile_jobs.items(), key=lambda kv: -kv[1]["started"])
     return [{"key": k, "status": j["status"], "log": list(j["log"])[-6:]} for k, j in items]
+
+
+@app.get("/api/profile_wait")
+async def profile_wait(key: str):
+    """瀏覽器發一次就掛著，server 等到 Chrome 關掉、建立完成才回 —— 一次登入只有一筆請求，
+    不用前端每 2 秒輪詢。掛 10 分鐘還沒完成就先回「登入中」，前端再發一次。"""
+    job = _profile_jobs.get(key)
+    if not job:
+        raise HTTPException(404, "沒有這個工作")
+    try:
+        await asyncio.wait_for(job["done"].wait(), timeout=600)
+    except asyncio.TimeoutError:
+        pass
+    return {"key": key, "status": job["status"], "log": list(job["log"])[-6:]}
 
 
 DEFAULT_BIND_OPTION = "(預設出口)"
