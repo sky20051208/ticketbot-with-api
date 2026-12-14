@@ -126,10 +126,9 @@ def test_require_full_amount(monkeypatch):
 
 
 def test_unknown_response_is_retryable(monkeypatch):
-    # 沒見過的訊息不能直接放棄：開賣瞬間回「尚未開賣」就是這一類，
-    # 由 __main__ 的清票迴圈限制連續次數（MAX_UNKNOWN_ROUNDS）
+    # 沒有成功特徵一律算失敗，清票迴圈繼續
     fake = _Fake(monkeypatch, responses=["alert1('您選擇的座位已被訂購');"], captchas=["AB3D"])
-    assert _run(_seat_html()) == (None, reserve.REASON_UNKNOWN)
+    assert _run(_seat_html()) == (None, reserve.REASON_FAILED)
     assert len(fake.posts) == 1
 
 
@@ -137,3 +136,20 @@ def test_captcha_retries_exhausted(monkeypatch):
     fake = _Fake(monkeypatch, responses=["alert1('驗證碼錯誤');"] * 6, captchas=["WRNG"] * 6)
     assert _run(_seat_html()) == (None, reserve.REASON_CAPTCHA)
     assert len(fake.posts) == 6
+
+
+def test_only_cart_redirect_is_success():
+    assert reserve.cart_url("location.href='UTK0206_.aspx';")
+    assert reserve.cart_url("location.href='../utk13/utk1306_.aspx';") is None
+    assert reserve.cart_url("alert('location');") is None
+
+
+def test_real_responses():
+    # 2026-12-13 實跑抓到的原文
+    ok = ("alert1('加入購物車完成，請於 10 分鐘內完成結帳！', "
+          "function(){top.location.replace('UTK0206_.aspx');});")
+    taken = ("alert1('有部分座位已被訂走，請再重新選取座位！', "
+             "function(){top.location.href = top.location.href;});")
+    assert reserve.cart_url(ok).endswith("/UTK0206_.aspx")
+    assert reserve.cart_url("top.location.replace('UTK0206_.aspx');")
+    assert reserve.cart_url(taken) is None

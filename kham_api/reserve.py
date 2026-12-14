@@ -8,7 +8,11 @@
   - LOGIN_PWD = encodeURIComponent("㎞" + base64(UTF-8 密碼))；已登入時密碼欄是空的 → 只剩 "㎞"
   - _INFO = {"loadtime": 頁面給的載入時間, "timestamp": 按下送出的 ms}，官方新加的欄位
   - 官方按下送出後會 setTimeout(maxWaitTime) 才真的 POST（目前是 0），這裡照做
-  回應是一段 JS（官方 globalEval）：成功含 location（跳購物車）；驗證碼錯含「驗證碼」。
+  回應是一段 JS（官方 globalEval）。2026-12-13 實測成功是 `top.location.replace('UTK0206_.aspx')`
+  （前面可能包一層 alert1「加入購物車完成，請於 10 分鐘內完成結帳」）；座位被搶是
+  alert1「有部分座位已被訂走」+ `top.location.href = top.location.href`。
+ **成功特徵只認一個：location 指向購物車 UTK0206**；
+  其餘一律算失敗（含跳去別頁的 location），含「驗證碼」的換一張立刻重試，剩下的回清票迴圈。
 
 驗證碼：/pic.aspx，選位頁 TYPE=UTK0205（登入頁 UTK1306、不劃位的張數頁 UTK0202），大小寫不敏感。
 session 只認最後一張，所以要「抓圖 → 辨識 → 送單」一條龍，中間不能再抓別張 ——
@@ -42,15 +46,14 @@ async def _get_captcha_bytes(tab, referrer: str):
     return None
 
 
-# add_to_cart 回傳的原因碼。除了 NO_TYPE（設定問題）以外都可以重試，
-# 但 UNKNOWN 要由呼叫端限制連續次數，免得對著「您已購買過此場次」這種訊息無限鬼打牆。
+# add_to_cart 回傳的原因碼。除了 NO_TYPE（設定問題）以外都可以重試。
 REASON_OK = "ok"                    # 搶到了
 REASON_EMPTY = "empty_page"         # 選位頁沒座位資料（頁面還沒好 / 被導走）
 REASON_NO_TYPE = "no_type"          # 沒有符合條件的票種 —— 重試無用
 REASON_NO_SEAT = "no_seat"          # 這區空位剛好被買光
 REASON_NOT_ENOUGH = "not_enough"    # 剩餘不足指定張數（REQUIRE_FULL_AMOUNT）
 REASON_CAPTCHA = "captcha"          # 驗證碼一直錯 / POST 一直失敗
-REASON_UNKNOWN = "unknown"          # 伺服器回了沒見過的訊息
+REASON_FAILED = "failed"            # 回應沒有成功特徵（原文會印出來）
 
 
 async def read_js_await(tab, expr):
@@ -99,10 +102,16 @@ def build_body(fields: dict, chk: str, seats_json: str, info_json: str) -> str:
 
 
 def _redirect_target(js_text: str) -> str | None:
-    m = re.search(r"location(?:\.href)?\s*=\s*['\"]([^'\"]+)['\"]", js_text)
+    m = re.search(r"location(?:\.replace\(|\.assign\(|(?:\.href)?\s*=)\s*['\"]([^'\"]+)['\"]", js_text)
     if not m:
         return None
     return urllib.parse.urljoin(f"{BASE}/application/UTK02/UTK0205_.aspx", m.group(1))
+
+
+def cart_url(js_text: str) -> str | None:
+    """成功特徵：回應要把頁面導向購物車 UTK0206。其他回應（含導向別頁）一律 None。"""
+    url = _redirect_target(js_text)
+    return url if url and "utk0206" in url.lower() else None
 
 
 async def add_to_cart(tab, seat_url: str, seat_html: str, *, amount: int, keyword: str,
@@ -111,8 +120,7 @@ async def add_to_cart(tab, seat_url: str, seat_html: str, *, amount: int, keywor
     """拿 fetch 回來的選位頁 HTML：挑票種 + 挑座位 + 解驗證碼 + POST。驗證碼錯換一張重試。
 
     回 (購物車 URL, 原因)。原因是給清票迴圈判斷要不要重來的，值見 REASON_*：
-    `no_type` 是設定問題，重試無用；`unknown` 是伺服器回了沒見過的訊息 —— **照樣可以重試**，
-    由呼叫端限制連續幾次就放棄（早期版本直接中止，開賣瞬間萬一回「尚未開賣」就當場收工）。"""
+    `no_type` 是設定問題，重試無用；其他原因呼叫端一律繼續清票。"""
     state = parsing.parse_seat_page(seat_html)
     if not state["seats"]:
         print("[RESERVE] 選位頁沒有座位資料（頁面還沒好或被導走）")
@@ -164,16 +172,16 @@ async def add_to_cart(tab, seat_url: str, seat_html: str, *, amount: int, keywor
             print(f"[RESERVE] #{attempt} POST 失敗: {res.get('error')}")
             continue
         text = res.get("text") or ""
-        if "location" in text:
-            cart = _redirect_target(text) or f"{BASE}/application/UTK02/UTK0206_.aspx"
+        cart = cart_url(text)
+        if cart:
             print(f"[RESERVE] ✅ 加入購物車成功（驗證碼={chk}，第 {attempt} 次）→ {cart}")
             return cart, REASON_OK
         if "驗證碼" in text:
             print(f"[RESERVE] #{attempt} 驗證碼錯（{chk}），換一張重試")
             continue
-        # 座位被搶走 / 尚未開賣 / 買太多張……這些回應格式都還沒實測過，整段印出來留證據
+        # 沒有成功特徵 = 失敗。座位被搶走 / 尚未開賣等格式還沒實測過，原文印出來留證據
         print(f"[RESERVE] #{attempt} 未成功，回應: {json.dumps(text[:300], ensure_ascii=False)}")
-        return None, REASON_UNKNOWN
+        return None, REASON_FAILED
 
     print("[RESERVE] 重試用盡仍未加入購物車")
     return None, REASON_CAPTCHA

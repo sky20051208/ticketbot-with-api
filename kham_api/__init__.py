@@ -4,12 +4,12 @@ Entry point: `python -m kham_api --config <path>` → 走 __main__.py 的 main()
 GUI 平台選 KHAM；ACTIVITY SLUG 填 PRODUCT_ID 或整串活動網址。只支援 chrome profile 登入
 （`python create_profile.py --name X --platform kham`），COOKIE 欄位不用。
 
-⚠️ **寬宏的登入態 profile 存不住，每次啟動都要人工重登一次**（2026-09-19 查 profile 的
+⚠️ **寬宏的登入態 profile 存不住，每次啟動都要重新登入**（2026-09-19 查 profile 的
 cookie DB 確認）：登入靠 `ASP.NET_SessionId`，那是 session cookie、關掉瀏覽器就沒了，
 硬碟裡只留下 `/_702_01`、`/_705` 那幾顆 —— 但**未登入**的請求也拿得到同名 cookie，
 所以它們不是登入憑證。跟拓元 / 遠大靠 profile 撐著的做法不一樣，別誤以為登一次就長久有效。
-登入頁只有三個欄位（帳號=身分證字號 / 密碼 / 4 碼驗證碼），要做自動登入隨時可以補，
-2026-09-19 問過使用者，決定維持手動。
+所以帳密用 DPAPI 加密存在 profile 資料夾（credentials.py），啟動時自動填表登入
+（browser_session.auto_login，只有驗證碼錯才重試）；沒存或失敗就退回手動登入。
 
 流程（非實名制，自行選位）：
   登入 → 分頁停到 UTK0201_00（選日期）→ 倒數（背景每 30s 打一次續命 + 查登入）

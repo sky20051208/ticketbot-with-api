@@ -13,13 +13,15 @@
 """
 import json
 import time
+import base64
 import asyncio
 
 import nodriver as uc
+from nodriver import cdp
 
 import browser_login as _tx  # 借用 setup_proxy_bridge（domain 無關）
 import config
-from kham_api import BASE, parsing
+from kham_api import BASE, parsing, captcha, credentials
 
 LOGIN_URL = f"{BASE}/application/utk13/utk1306_.aspx"
 
@@ -53,14 +55,86 @@ async def _logged_in(tab) -> bool:
     return parsing.logged_in(res.get("text") or "") is True
 
 
+# 把登入頁上「正在顯示的那張」驗證碼畫到 canvas 拿出來（另外抓一張會蓋掉 session 的預期值）
+_CAPTCHA_JS = (
+    "(()=>{const i=document.querySelector('#chk_pic');"
+    "if(!i||!i.complete||i.naturalWidth<2)return '';"
+    "const c=document.createElement('canvas');c.width=i.naturalWidth;c.height=i.naturalHeight;"
+    "c.getContext('2d').drawImage(i,0,0);return c.toDataURL('image/png');})()"
+)
+_MAX_CAPTCHA_TRIES = 5
+
+
+async def _login_attempt(tab, account: str, password: str, dialogs: list) -> tuple[bool, str]:
+    """開登入頁 → 填帳密 + 驗證碼 → 按登入。回 (成功, 失敗訊息)。"""
+    await tab.get(LOGIN_URL)
+    data = ""
+    for _ in range(20):
+        await asyncio.sleep(0.3)
+        data = await read_js(tab, _CAPTCHA_JS)
+        if isinstance(data, str) and data.startswith("data:image"):
+            break
+    else:
+        return False, "登入頁的驗證碼圖沒載出來"
+    code = captcha.recognize(base64.b64decode(data.split(",", 1)[1]))
+    if len(code) != 4:
+        return False, "驗證碼辨識長度不對"
+    dialogs.clear()
+    values = json.dumps({"ACCOUNT": account, "PASSWORD": password, "CHK": code})
+    filled = await read_js(tab, (
+        f"(()=>{{const v={values};"
+        "for(const k in v){const e=document.getElementById(k);if(!e)return 'no';e.value=v[k];}"
+        "const b=document.querySelector('button[onclick^=\"doLogin1\"]');if(!b)return 'no';"
+        "setTimeout(()=>b.click(),0);return 'ok';})()"))
+    if filled != "ok":
+        return False, "登入頁欄位或按鈕找不到（改版了？）"
+    for _ in range(8):
+        await asyncio.sleep(1.0)
+        if await _logged_in(tab):
+            return True, ""
+        if dialogs:
+            break
+    return False, dialogs[-1] if dialogs else ""
+
+
+async def auto_login(tab, account: str, password: str) -> bool:
+    """用存好的帳密登入。**只有驗證碼錯才重試**：密碼錯或看不懂的失敗反覆送，帳號可能被鎖。"""
+    captcha.warmup()
+    dialogs: list[str] = []
+
+    async def _on_dialog(event):
+        dialogs.append(event.message)
+        await tab.send(cdp.page.handle_java_script_dialog(accept=True))
+
+    tab.add_handler(cdp.page.JavascriptDialogOpening, _on_dialog)
+    try:
+        for attempt in range(1, _MAX_CAPTCHA_TRIES + 1):
+            ok, message = await _login_attempt(tab, account, password, dialogs)
+            if ok:
+                return True
+            print(f"[LOGIN] 自動登入 #{attempt} 失敗: {message or '(沒有訊息)'}")
+            if "驗證碼" not in message:
+                break
+        print("[LOGIN] 改為手動登入")
+        return False
+    finally:
+        # 一定要拆掉，不然之後手動操作時的確認框（例如刪購物車）會被自動按掉
+        tab.handlers[cdp.page.JavascriptDialogOpening].remove(_on_dialog)
+
+
 async def open_and_login(user_data_dir: str, proxy_url: str = "", timeout: int = 600):
-    """開 nodriver（用 profile）、等使用者過人機驗證 + 登入。回 (browser, tab, ok)。"""
+    """開 nodriver（用 profile）→ 有存帳密就自動登入，否則等使用者手動登入。回 (browser, tab, ok)。"""
     browser = await uc.start(headless=False, user_data_dir=user_data_dir or None,
                              browser_args=_browser_args(proxy_url))
     print(f"[LOGIN] nodriver Chrome 已開: {user_data_dir or '(臨時 profile)'}")
     tab = await browser.get(LOGIN_URL)
+    saved = credentials.load(user_data_dir)
+    if saved and await auto_login(tab, *saved):
+        print("[LOGIN] 自動登入完成")
+        return browser, tab, True
+    if not saved:
+        print("[LOGIN] 這個 profile 沒存帳密（webgui「建立 Profile」分頁可以填）")
     print(f"[LOGIN] 請在視窗完成登入（帳號=身分證字號 + 密碼 + 驗證碼，最多 {timeout}s）...")
-    print("[LOGIN] 寬宏的登入態是 session cookie，profile 存不住 —— 每次啟動都要重登一次")
 
     deadline = time.monotonic() + timeout
     last = ""

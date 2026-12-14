@@ -102,7 +102,6 @@ POLL_INTERVAL = 0.4
 CLEAR_COOLDOWN = 5.0
 BLOCKED_COOLDOWN = 8.0
 FULL_SPEED_WINDOW = 60.0   # 開跑後這段時間一律全速（沒有 T-0 也可能是人工掐點開跑）
-MAX_UNKNOWN_ROUNDS = 5     # 連續幾次收到看不懂的送單回應就放棄（怕對著同一句話無限重試）
 
 
 async def _grab(tab, date_url: str, amount: int, perf: dict | None = None) -> dict:
@@ -115,7 +114,6 @@ async def _grab(tab, date_url: str, amount: int, perf: dict | None = None) -> di
     seat_url = None
     wait_perf, wait_area = _Throttle(), _Throttle()
     clearing_announced = login_warned = False
-    unknown_rounds = 0
 
     def _idle_wait() -> float:
         """沒票時要等多久：剛開跑全速搶開賣瞬間，之後轉 5s 清票（一直全速只是狂打對方）。"""
@@ -183,18 +181,10 @@ async def _grab(tab, date_url: str, amount: int, perf: dict | None = None) -> di
         if cart or reason == kham_reserve.REASON_NO_TYPE:
             return {"cart": cart, "seat_url": seat_url, "perf": perf}
 
-        if reason == kham_reserve.REASON_UNKNOWN:
-            # 沒見過的回應照樣重試（開賣瞬間早了一點點回「尚未開賣」是最可能的一種），
-            # 但一直是同樣結果就不要鬼打牆 —— 可能是「您已購買過此場次」那類講什麼都沒用的
-            unknown_rounds += 1
-            if unknown_rounds >= MAX_UNKNOWN_ROUNDS:
-                print(f"[GRAB] ❌ 連續 {unknown_rounds} 次收到看不懂的回應（內容看上面），停止清票")
-                return {"cart": None, "seat_url": seat_url, "perf": perf}
-        else:
-            unknown_rounds = 0
-        # 位子在這一瞬間被搶走 / 買光 —— 回頭等回流
-        print(f"[GRAB] 這輪沒拿到（{reason}），{CLEAR_COOLDOWN:.0f}s 後繼續清票")
-        await asyncio.sleep(CLEAR_COOLDOWN)
+        # 沒拿到就回頭重來（剛開跑全速，之後 5s），不因為看不懂回應而停
+        delay = _idle_wait()
+        print(f"[GRAB] 這輪沒拿到（{reason}），{delay:g}s 後繼續清票")
+        await asyncio.sleep(delay)
 
 
 async def main_async():
