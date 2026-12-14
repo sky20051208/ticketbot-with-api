@@ -24,7 +24,8 @@ cookie DB 確認）：登入靠 `ASP.NET_SessionId`，那是 session cookie、�
 
 選日期頁「立即訂購」有三種去處（parsing._PERF_PAGES）：
   UTK0204 / UTK0201_000 = 選票區（後者多了自行選位 / 電腦配位分頁），支援
-  UTK0202 = 不劃位輸入張數（音樂節、自由入場），**還沒做**，bot 會直接說不支援
+  UTK0202 = 不劃位輸入張數（音樂節、自由入場；2026-12-14 全站場次約八成是這種），支援
+有電腦配位分頁的（UTK0201_000）走 UTK0201_001 只填張數，UTK0204 走自行選位。
 
 伺服器（2026-09-17 Globalping 實測）：GCP Global LB（anycast 34.160.49.102，`via: 1.1 google`），
 後端在台灣（頁面自己寫 `proj = '售票平台_GCP'`）。回源首位元組：台北 12~17ms / 東京·香港 45~51ms /
@@ -38,7 +39,7 @@ cookie DB 確認）：登入靠 `ASP.NET_SessionId`，那是 session cookie、�
 
 ⚠️ 驗證碼：/pic.aspx 的 4 碼（大小寫不敏感、只有 25 種字），三個地方會出現 ——
    登入頁 TYPE=UTK1306（人手動登入，bot 不管）、選位頁 TYPE=UTK0205（送單，captcha.py）、
-   不劃位張數頁 TYPE=UTK0202（還沒做）。票區頁 / 購物車沒有，全站也沒有 reCAPTCHA。
+   不劃位張數頁 TYPE=UTK0202、電腦配位 TYPE=UTK0201_001。票區頁 / 購物車沒有，全站也沒有 reCAPTCHA。
    拓元的 captchaAI/predict.py 是另一套模型，不共用。
 ⚠️ 實名制場（IS_NAME_BASED=1）流程多幾步，尚未實作；目前只做非實名制。
 """

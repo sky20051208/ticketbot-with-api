@@ -73,7 +73,7 @@ class _Fake:
         self._responses = list(responses)
         self._captchas = list(captchas)
 
-        async def fake_captcha_bytes(tab, referrer):
+        async def fake_captcha_bytes(tab, referrer, kind="UTK0205"):
             assert referrer == SEAT_URL
             return b"img"
 
@@ -153,3 +153,33 @@ def test_real_responses():
     assert reserve.cart_url(ok).endswith("/UTK0206_.aspx")
     assert reserve.cart_url("top.location.replace('UTK0206_.aspx');")
     assert reserve.cart_url(taken) is None
+
+
+QTY_HTML = (
+    "<script>_info = {'loadtime':'2026/12/14 10:14:30'};maxWaitTime = 0;</script>"
+    '<input type="hidden" id="PERFORMANCE_ID" value="P1" />'
+    '<input type="hidden" id="QUANTITY_LIMIT" value="4" />'
+    '<select id="PRICE"><option selected="selected" value="A1|8511">玉山早鳥單人票 450</option></select>'
+    '<input type="hidden" ID="T1" KEY="TYPE_ID" Value="T1" />'
+    '<input type="hidden" ID="T1_NAME" KEY="TYPE_NAME" Value="早鳥" />'
+    '<input type="hidden" ID="T1_PRICE" KEY="TYPE_PRICE" Value="450.0000" />'
+    '<input type="hidden" ID="T1_PRICE_TEXT" KEY="TYPE_PRICE_TEXT" Value="450" />'
+)
+
+
+def test_quantity_order(monkeypatch):
+    fake = _Fake(monkeypatch, responses=["top.location.replace('UTK0206_.aspx');"], captchas=["AB3D"])
+    state = parsing.parse_quantity_page(QTY_HTML)
+    assert state["areas"] == [{"area_id": "A1", "name": "玉山早鳥單人票", "price": "450",
+                               "avail": 8511, "sold_out": False}]
+    import asyncio
+    cart, reason = asyncio.run(reserve.add_quantity(
+        None, SEAT_URL, state, allocate=False, area=state["areas"][0],
+        amount=2, keyword="", exclude="身障"))
+    assert reason == reserve.REASON_OK
+    post = fake.posts[0]
+    assert post["url"] == "UTK0202_.aspx"
+    body = reserve.urllib.parse.unquote(post["body"])
+    assert "&PERFORMANCE_PRICE_AREA_ID=A1&" in body and "&LAST_AMOUNT=8511&" in body
+    assert '"PRICE":"450.0000","PRICE_TEXT":"450","AMOUNT":"2"' in body
+    assert "ATYPE_CHECKED" not in body

@@ -30,11 +30,11 @@ from kham_api import BASE, parsing, captcha
 from kham_api.browser_session import page_fetch, utk02_url
 
 
-async def _get_captcha_bytes(tab, referrer: str):
+async def _get_captcha_bytes(tab, referrer: str, kind: str = "UTK0205"):
     """抓一張新驗證碼（成為 session 當前預期值）→ 回 image bytes。"""
     js = (
         "(async()=>{try{"
-        "const r=await fetch('/pic.aspx?TYPE=UTK0205&ts='+Date.now(),"
+        f"const r=await fetch('/pic.aspx?TYPE={kind}&ts='+Date.now(),"
         f"{{credentials:'include',referrer:{json.dumps(utk02_url(referrer))}}});"
         "const b=await r.blob();"
         "return await new Promise(res=>{const f=new FileReader();f.onload=()=>res(f.result);f.readAsDataURL(b);});"
@@ -148,6 +148,14 @@ async def add_to_cart(tab, seat_url: str, seat_html: str, *, amount: int, keywor
           + ", ".join(s["label"] for s in picked))
 
     seats_json = parsing.build_add_cart_seats(picked, ttype["type_id"], ttype["z"])
+    return await _submit(tab, seat_url, state, kind="UTK0205", post_url="UTK0205_.aspx",
+                         make_body=lambda chk, info: build_body(state["fields"], chk, seats_json, info),
+                         max_retry=max_retry)
+
+
+async def _submit(tab, page_url: str, state: dict, *, kind: str, post_url: str, make_body,
+                  max_retry: int) -> tuple[str | None, str]:
+    """抓驗證碼 → POST，驗證碼錯換一張重試。三種送單頁共用。"""
     wait_ms = state["max_wait_ms"]
     if wait_ms:
         print(f"[RESERVE] 頁面設了 maxWaitTime={wait_ms}ms，送單前會照官方等這麼久")
@@ -155,7 +163,7 @@ async def add_to_cart(tab, seat_url: str, seat_html: str, *, amount: int, keywor
         print("[RESERVE] ⚠️ 頁面沒有 _info.loadtime，_INFO 只能送空字串（官方格式可能又改了）")
 
     for attempt in range(1, max_retry + 1):
-        cap = await _get_captcha_bytes(tab, seat_url)
+        cap = await _get_captcha_bytes(tab, page_url, kind)
         chk = captcha.recognize(cap) if cap else ""
         if len(chk) != 4:
             # 長度不對一定是錯的，換一張就好，不值得浪費一發 POST
@@ -164,8 +172,8 @@ async def add_to_cart(tab, seat_url: str, seat_html: str, *, amount: int, keywor
         info_json = parsing.build_info(state["loadtime"], int(time.time() * 1000))
         if wait_ms:
             await asyncio.sleep(wait_ms / 1000)
-        body = build_body(state["fields"], chk, seats_json, info_json)
-        res = await page_fetch(tab, "UTK0205_.aspx", method="POST", body=body, referrer=seat_url,
+        body = make_body(chk, info_json)
+        res = await page_fetch(tab, post_url, method="POST", body=body, referrer=page_url,
                                headers={"Content-Type": "application/x-www-form-urlencoded; charset=UTF-8",
                                         "X-Requested-With": "XMLHttpRequest"})
         if not res.get("ok"):
@@ -185,3 +193,82 @@ async def add_to_cart(tab, seat_url: str, seat_html: str, *, amount: int, keywor
 
     print("[RESERVE] 重試用盡仍未加入購物車")
     return None, REASON_CAPTCHA
+
+
+def build_quantity_body(fields: dict, chk: str, seats_json: str, info_json: str, *,
+                        area_id: str, area_name: str, last_amount: int,
+                        accept_split: bool | None) -> str:
+    """UTK0202 / UTK0201_001 的送單 body（欄位順序、編碼照官方 addShoppingCart）。
+    accept_split：只有電腦配位有（「接受不連位座位」勾選框），不劃位傳 None。"""
+    f = fields.get
+    atype = "" if accept_split is None else f"&ATYPE_CHECKED={'Y' if accept_split else 'N'}"
+    return (
+        f"PERFORMANCE_ID={f('PERFORMANCE_ID', '')}"
+        f"&PRODUCT_ID={f('PRODUCT_ID', '')}"
+        f"&PRODUCT_CATEGORY_ID={f('PRODUCT_CATEGORY_ID', '')}"
+        f"&PLACE_ID={f('PLACE_ID', '')}"
+        f"&PERFORMANCE_PRICE_AREA_ID={area_id}"
+        f"&PRICE_AREA_NAME={_enc(area_name)}"
+        f"&ACTIVITY_GROUP_ID={f('ACTIVITY_GROUP_ID', '')}"
+        f"&ACTIVITY_GROUP_ITEM_ID={f('ACTIVITY_GROUP_ITEM_ID', '')}"
+        f"&QUANTITY_LIMIT={f('QUANTITY_LIMIT') or 0}"
+        f"&LAST_AMOUNT={last_amount}"
+        f"&IS_NONSEAT_USE_SERIALNO={f('IS_NONSEAT_USE_SERIALNO', '')}"
+        f"&NOT_MIX={f('NOT_MIX', '')}"
+        f"&CLOSE_3D={f('CLOSE_3D', '')}"
+        f"&isMarketAmerica={f('isMarketAmerica', '')}"
+        f"&NO_SELL_ON_WEBSITE={f('NO_SELL_ON_WEBSITE', '')}"
+        f"&IS_NAME_BASED={f('IS_NAME_BASED', '')}"
+        f"&DOC_MEMO={f('DOC_MEMO', '')}"
+        f"&LOGIN_ID={f('LOGIN_ID', '')}"
+        f"&LOGIN_PWD={_login_pwd('')}"
+        f"&CHK_VERIFY={chk}{atype}"
+        f"&action=ADD_SHOPPING_CAR&SEATS={_enc(seats_json)}"
+        f"&_INFO={_enc(info_json)}"
+        f"&sender=jquery"
+    )
+
+
+async def add_quantity(tab, page_url: str, state: dict, *, allocate: bool, amount: int,
+                       keyword: str, exclude: str, require_full: bool = False,
+                       accept_split: bool = False, area: dict | None = None,
+                       max_retry: int = 6) -> tuple[str | None, str]:
+    """張數頁送單。state = parsing.parse_quantity_page()；allocate=True 是電腦配位。
+    area：不劃位頁選中的票區（parse_quantity_page 的 areas 元素）；電腦配位用頁面的 hidden 欄位。"""
+    fields = state["fields"]
+    if allocate:
+        area_id = fields.get("PERFORMANCE_PRICE_AREA_ID", "")
+        area_name = fields.get("AREA_NAME", "")
+        remain = int(fields.get("LAST_AMOUNT") or 0)
+    else:
+        area_id, area_name, remain = (area["area_id"], area["name"], area["avail"]) if area else ("", "", 0)
+    if not area_id or remain <= 0 or not state["types"]:
+        print("[RESERVE] 張數頁沒有可買的票")
+        return None, REASON_NO_SEAT
+
+    ttype = parsing.select_ticket_type(state["types"], keyword=keyword, exclude=exclude)
+    if not ttype:
+        print(f"[RESERVE] 沒有符合條件的票種（types={[t['name'] for t in state['types']]}）")
+        return None, REASON_NO_TYPE
+
+    limit = int(fields.get("QUANTITY_LIMIT") or 0)
+    if limit and amount > limit:
+        print(f"[RESERVE] 張數 {amount} 超過本場上限 {limit}，改買 {limit} 張")
+        amount = limit
+    if remain < amount:
+        if require_full:
+            print(f"[RESERVE] 只剩 {remain} 張 < {amount} 張，REQUIRE_FULL_AMOUNT 開著所以不買")
+            return None, REASON_NOT_ENOUGH
+        amount = remain
+    how = "" if not allocate else "【接受不連位】" if accept_split else "【只要連號】"
+    print(f"[RESERVE] 票種={ttype['name']}({ttype['price_text']}) {area_name} x{amount}{how}")
+
+    seats_json = parsing.build_quantity_seats(ttype, amount)
+    kind = "UTK0201_001" if allocate else "UTK0202"
+    return await _submit(
+        tab, page_url, state, kind=kind,
+        post_url="UTK0201_001.aspx" if allocate else "UTK0202_.aspx",
+        make_body=lambda chk, info: build_quantity_body(
+            fields, chk, seats_json, info, area_id=area_id, area_name=area_name,
+            last_amount=remain, accept_split=accept_split if allocate else None),
+        max_retry=max_retry)

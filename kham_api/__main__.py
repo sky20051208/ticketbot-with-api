@@ -113,6 +113,7 @@ async def _grab(tab, date_url: str, amount: int, perf: dict | None = None) -> di
     started = time.monotonic()
     seat_url = None
     wait_perf, wait_area = _Throttle(), _Throttle()
+    accept_split = False   # 電腦配位：先只要連號，沒拿到下一輪才接受不連位，兩者交替
     clearing_announced = login_warned = False
 
     def _idle_wait() -> float:
@@ -140,9 +141,43 @@ async def _grab(tab, date_url: str, amount: int, perf: dict | None = None) -> di
                 await asyncio.sleep(_idle_wait())
                 continue
             print(f"[NAV] 選場次: {perf['performance_id']}  {perf['label']}")
-            if perf["kind"] != "area":
-                print("[NAV] ❌ 這場是不劃位（UTK0202 輸入張數），bot 還不支援，請手動購買")
-                return {"cart": None, "seat_url": perf["url"], "perf": perf}
+
+        if perf["kind"] == "quantity":      # 不劃位：沒有票區頁，直接在張數頁送單
+            seat_url = perf["url"]
+            html, final = await _fetch_page(tab, seat_url)
+            if "UTK0202" not in final:
+                print(f"[NAV] 張數頁被導去 {final or '(請求失敗)'}，{BLOCKED_COOLDOWN:.0f}s 後重試")
+                await asyncio.sleep(BLOCKED_COOLDOWN)
+                continue
+            state = parsing.parse_quantity_page(html)
+            area = parsing.select_area(state["areas"], keyword=config.AREA_KEYWORD,
+                                       exclude=config.EXCLUDE_AREA_KEYWORD, amount=amount,
+                                       strict=config.CLEAR_MODE == "嚴格")
+            if not area:
+                wait_area(f"[NAV] 尚無可買票區（{len(state['areas'])} 區）")
+                await asyncio.sleep(_idle_wait())
+                continue
+            if area["area_id"] != state["selected"]:   # 票種跟著票區走，要帶 ID 重抓
+                seat_url = f"{seat_url}&PERFORMANCE_PRICE_AREA_ID={area['area_id']}"
+                html, final = await _fetch_page(tab, seat_url, log=True)
+                state = parsing.parse_quantity_page(html)
+                if state["selected"] != area["area_id"]:
+                    print("[NAV] 換票區失敗，重試")
+                    await asyncio.sleep(_idle_wait())
+                    continue
+            if parsing.logged_in(html) is False:
+                print("[NAV] ❌ 張數頁顯示未登入，送不了單。請在瀏覽器視窗重新登入")
+                return {"cart": None, "seat_url": seat_url, "perf": perf}
+            cart, reason = await kham_reserve.add_quantity(
+                tab, seat_url, state, allocate=False, area=area, amount=amount,
+                keyword=config.AREA_KEYWORD, exclude=config.EXCLUDE_AREA_KEYWORD,
+                require_full=config.REQUIRE_FULL_AMOUNT)
+            if cart or reason == kham_reserve.REASON_NO_TYPE:
+                return {"cart": cart, "seat_url": seat_url, "perf": perf}
+            delay = _idle_wait()
+            print(f"[GRAB] 這輪沒拿到（{reason}），{delay:g}s 後繼續清票")
+            await asyncio.sleep(delay)
+            continue
 
         html, _ = await _fetch_page(tab, perf["url"])
         if not html:
@@ -163,11 +198,16 @@ async def _grab(tab, date_url: str, amount: int, perf: dict | None = None) -> di
             await asyncio.sleep(_idle_wait())
             continue
 
-        # 直接組選位頁網址、頁內 fetch：不用等座位圖 .map 載完去點，也不會讓頁面自己抓驗證碼
+        # 直接組下一頁網址、頁內 fetch：不用等座位圖 .map 載完去點，也不會讓頁面自己抓驗證碼。
+        # 有「電腦配位」分頁的走配位（只填張數），其餘自行選位
+        allocate = 'id="BUY_TYPE_2"' in html
         seat_url = parsing.seat_page_url(perf["performance_id"], area)
+        page = "UTK0205"
+        if allocate:
+            seat_url, page = seat_url.replace("UTK0205_.aspx", "UTK0201_001.aspx"), "UTK0201_001"
         print(f"[NAV] 票區開放: {area['area_id']} {area['name']} 空位{area['avail']}")
         seat_html, final = await _fetch_page(tab, seat_url, log=True)
-        if "UTK0205" not in final:
+        if page not in final:
             print(f"[NAV] 選位頁被導去 {final or '(請求失敗)'}，{BLOCKED_COOLDOWN:.0f}s 後重試")
             await asyncio.sleep(BLOCKED_COOLDOWN)
             continue
@@ -175,9 +215,16 @@ async def _grab(tab, date_url: str, amount: int, perf: dict | None = None) -> di
             print("[NAV] ❌ 選位頁顯示未登入，送不了單。請在瀏覽器視窗重新登入")
             return {"cart": None, "seat_url": seat_url, "perf": perf}
 
-        cart, reason = await kham_reserve.add_to_cart(
-            tab, seat_url, seat_html, amount=amount, keyword=config.AREA_KEYWORD,
-            exclude=config.EXCLUDE_AREA_KEYWORD, require_full=config.REQUIRE_FULL_AMOUNT)
+        if allocate:
+            cart, reason = await kham_reserve.add_quantity(
+                tab, seat_url, parsing.parse_quantity_page(seat_html), allocate=True, amount=amount,
+                keyword=config.AREA_KEYWORD, exclude=config.EXCLUDE_AREA_KEYWORD,
+                require_full=config.REQUIRE_FULL_AMOUNT, accept_split=accept_split)
+            accept_split = not accept_split and amount > 1
+        else:
+            cart, reason = await kham_reserve.add_to_cart(
+                tab, seat_url, seat_html, amount=amount, keyword=config.AREA_KEYWORD,
+                exclude=config.EXCLUDE_AREA_KEYWORD, require_full=config.REQUIRE_FULL_AMOUNT)
         if cart or reason == kham_reserve.REASON_NO_TYPE:
             return {"cart": cart, "seat_url": seat_url, "perf": perf}
 

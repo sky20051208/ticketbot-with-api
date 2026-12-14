@@ -340,3 +340,52 @@ def build_info(loadtime: str, timestamp_ms: int) -> str:
     """組 `_INFO`：官方是 `_info.timestamp = Date.now()` 後 JSON.stringify(_info)。"""
     return json.dumps({"loadtime": loadtime, "timestamp": timestamp_ms},
                       ensure_ascii=False, separators=(",", ":"))
+
+
+# ---------- 張數頁：UTK0202（不劃位）/ UTK0201_001（電腦配位），兩頁幾乎同構 ----------
+
+QUANTITY_FIELD_IDS = SEAT_FIELD_IDS + [
+    "PERFORMANCE_PRICE_AREA_ID", "LAST_AMOUNT", "IS_NONSEAT_USE_SERIALNO", "AREA_NAME",
+]
+
+
+def parse_quantity_page(html: str) -> dict:
+    """回 {fields, types, areas, selected, loadtime, max_wait_ms}。
+
+    areas 只有 UTK0202 有（`<select id="PRICE">`，option value=`票區ID|剩餘`、文字=`票區名 票價`）；
+    selected 是目前選中的那區 —— 票種跟 DOC_MEMO 都是它的，要買別區得帶 ID 重抓頁面。"""
+    areas, selected = [], ""
+    sel = re.search(r'<select[^>]*id="PRICE".*?</select>', html, re.S)
+    for attrs, value, text in re.findall(
+            r'<option([^>]*?)value="([^"]*)"[^>]*>(.*?)</option>', sel.group(0) if sel else "", re.S):
+        area_id, _, remain = value.partition("|")
+        if not remain.isdigit():
+            continue
+        text = _clean(text)
+        name, _, price = text.rpartition(" ")
+        areas.append({"area_id": area_id, "name": name or text, "price": price,
+                      "avail": int(remain), "sold_out": int(remain) <= 0})
+        if "selected" in attrs or not selected:
+            selected = area_id
+
+    def _value(key):
+        m = re.search(rf'<input[^>]*ID="{re.escape(key)}"[^>]*Value="([^"]*)"', html)
+        return _html.unescape(m.group(1)) if m else ""
+
+    types = []
+    for tid in re.findall(r'<input[^>]*KEY="TYPE_ID"[^>]*Value="([^"]+)"', html):
+        name, price_text = _value(f"{tid}_NAME"), _value(f"{tid}_PRICE_TEXT")
+        types.append({"type_id": tid, "name": name, "price": _value(f"{tid}_PRICE"),
+                      "price_text": price_text, "z": f"{name}-NT${price_text}"})
+    lt = re.search(r"_info\s*=\s*\{\s*'loadtime'\s*:\s*'([^']*)'", html)
+    mw = re.search(r"\bmaxWaitTime\s*=\s*(\d+)", html)
+    return {"fields": parse_hidden_inputs(html, QUANTITY_FIELD_IDS), "types": types,
+            "areas": areas, "selected": selected,
+            "loadtime": lt.group(1) if lt else "", "max_wait_ms": int(mw.group(1)) if mw else 0}
+
+
+def build_quantity_seats(ttype: dict, amount: int) -> str:
+    """張數頁的 SEATS。AMOUNT 官方是直接拿 input 的值，所以是字串。"""
+    return json.dumps([{"TYPE_ID": ttype["type_id"], "TYPE_NAME": ttype["name"],
+                        "PRICE": ttype["price"], "PRICE_TEXT": ttype["price_text"],
+                        "AMOUNT": str(amount)}], ensure_ascii=False, separators=(",", ":"))
