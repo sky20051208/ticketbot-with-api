@@ -512,6 +512,30 @@ $("#btn-cust-add").addEventListener("click", async () => {
   await reloadCustomers();
 });
 
+// ---------- 線上更新：載入時問一次，有新版才顯示按鈕 ----------
+(async function checkUpdate() {
+  let info;
+  try { info = await api("GET", "/api/update/check"); } catch (_) { return; }
+  if (!info.has_update) return;
+  const btn = $("#btn-update");
+  btn.textContent = `有新版本 ${info.latest}，按此更新`;
+  btn.title = info.notes || "";
+  btn.style.display = "";
+  btn.onclick = async () => {
+    if (!confirm(`更新到 ${info.latest}？\n\n${info.notes || ""}\n\n登入資料、卡片設定、config 都會保留。\n更新完要關掉程式重開（start.bat）。`)) return;
+    btn.disabled = true; btn.textContent = "更新中…（約 1 分鐘，請勿關閉）";
+    try {
+      const r = await fetch("/api/update/apply", { method: "POST" });
+      if (!r.ok) throw new Error((await r.json().catch(() => ({}))).detail || r.status);
+      btn.textContent = "更新完成，請關掉視窗後重開 start.bat";
+      alert("更新完成！\n請關掉黑色視窗，再雙擊 start.bat 重新啟動。");
+    } catch (e) {
+      btn.disabled = false; btn.textContent = `有新版本 ${info.latest}，按此更新`;
+      alert("更新失敗：" + e.message);
+    }
+  };
+})();
+
 refresh();
 
 // ---------- 貼表單：從 D1 客人挑一位帶入 ----------

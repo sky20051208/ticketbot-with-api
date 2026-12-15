@@ -543,6 +543,32 @@ async def delete_customer(user_id: str):
     return {"ok": True}
 
 
+# ---------- 線上更新（GitHub Release，見 update.py / release.py）----------
+
+@app.get("/api/update/check")
+async def update_check():
+    """有沒有新版。網頁載入時問一次；GitHub 連不上就回 error，前端靜默忽略。"""
+    import update as updater
+    return await asyncio.to_thread(updater.check)
+
+
+@app.post("/api/update/apply")
+async def update_apply():
+    """下載最新 Release 並套用。有 bot 在跑時拒絕（檔案正在被用、覆蓋到一半很危險）。
+    開子行程跑 update.py，這個 server 本身的檔案也會被換掉，所以完成後要請使用者重開。"""
+    if any(i.proc is not None and i.proc.returncode is None for i in instances.values()):
+        raise HTTPException(409, "有卡片正在搶票，先 STOP 全部再更新")
+    proc = await asyncio.create_subprocess_exec(
+        sys.executable, "-u", str(PROJECT_DIR / "update.py"), cwd=str(PROJECT_DIR),
+        stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.STDOUT, env=dict(os.environ, PYTHONIOENCODING="utf-8"))
+    out, _ = await proc.communicate()
+    log = out.decode("utf-8", errors="replace").strip()
+    if proc.returncode != 0:
+        raise HTTPException(500, log[-600:] or "更新失敗")
+    return {"ok": True, "log": log[-600:]}
+
+
 @app.get("/api/instances")
 async def list_instances():
     return [

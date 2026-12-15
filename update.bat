@@ -3,8 +3,8 @@ cd /d "%~dp0"
 
 if not exist ".venv\Scripts\python.exe" goto NO_VENV
 
-echo Updating TicketBot from the newest TicketBot*.zip ...
-echo (chrome_profiles / profiles / config_local.py are kept)
+echo Updating TicketBot from GitHub (latest release) ...
+echo (chrome_profiles / profiles / config.py / config_local.py are kept)
 echo.
 ".venv\Scripts\python.exe" update.py %*
 echo.

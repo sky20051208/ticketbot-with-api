@@ -4,7 +4,9 @@
 排除：訓練素材、profile、cache、git、venv 等。
 
 跑法：python pack_friend_zip.py
-輸出：TicketBot_朋友版.zip (覆蓋舊版)
+輸出：TicketBot_朋友版.zip (覆蓋舊版，**含 config.py 金鑰，只能私下給人**)
+
+線上更新用的公開版（不含 config.py）由 release.py 呼叫 build() 產生，見該檔。
 """
 import os
 import zipfile
@@ -30,6 +32,7 @@ FILES = [
     "update.bat",       # 一鍵更新：新 zip 蓋上來，保留 chrome_profiles / profiles / config_local.py
     "update.py",
     "使用說明.txt",
+    "config.py.example",  # 更新時把新增的設定欄位補進朋友自己的 config.py 用
     "captchaAI/__init__.py",
     "captchaAI/predict.py",
     "captchaAI/tixcraft_ocr.onnx",   # 7MB 自訓 model
@@ -66,25 +69,37 @@ def _should_skip(p: Path) -> bool:
     return p.name in EXCLUDE_FILES
 
 
-def main():
-    if ZIP_PATH.exists():
-        ZIP_PATH.unlink()
+def build(zip_path: Path, *, include_config: bool, version: str = "", tracked_only: bool = False) -> int:
+    """打包。include_config=False 是給公開 Release 用的：不放 config.py（有金鑰）。
+    tracked_only：只收 git 追蹤的檔案，確保沒有被忽略的本機檔（金鑰、cookie）混進公開包。
+    version 寫進 zip 裡的 VERSION。回檔案數。"""
+    import subprocess
+    tracked = None
+    if tracked_only:
+        tracked = set(subprocess.check_output(["git", "ls-files"], cwd=ROOT, text=True,
+                                              encoding="utf-8").splitlines())
+    if zip_path.exists():
+        zip_path.unlink()
+
+    def want(rel: str) -> bool:
+        if not include_config and rel == "config.py":
+            return False
+        return tracked is None or rel in tracked
 
     n_files = 0
     total_bytes = 0
-    with zipfile.ZipFile(ZIP_PATH, "w", zipfile.ZIP_DEFLATED, compresslevel=6) as z:
-        # 個別檔
+    with zipfile.ZipFile(zip_path, "w", zipfile.ZIP_DEFLATED, compresslevel=6) as z:
         for rel in FILES:
             src = ROOT / rel
+            if not want(rel):
+                continue
             if not src.exists():
                 print(f"  [WARN] 缺檔: {rel}")
                 continue
-            arc = PREFIX + rel
-            z.write(src, arc)
+            z.write(src, PREFIX + rel)
             n_files += 1
             total_bytes += src.stat().st_size
 
-        # 目錄 recursive
         for d in DIRS:
             base = ROOT / d
             if not base.exists():
@@ -94,14 +109,24 @@ def main():
                 if not p.is_file() or _should_skip(p.relative_to(ROOT)):
                     continue
                 rel = p.relative_to(ROOT).as_posix()
+                if not want(rel):
+                    continue
                 z.write(p, PREFIX + rel)
                 n_files += 1
                 total_bytes += p.stat().st_size
+        if version:
+            z.writestr(PREFIX + "VERSION", version + "\n")
+            n_files += 1
 
-    print(f"\n[DONE] {ZIP_PATH.name}")
+    print(f"\n[DONE] {zip_path.name}")
     print(f"  檔案數: {n_files}")
     print(f"  原始尺寸: {total_bytes / 1024 / 1024:.1f} MB")
-    print(f"  壓縮後尺寸: {ZIP_PATH.stat().st_size / 1024 / 1024:.1f} MB")
+    print(f"  壓縮後尺寸: {zip_path.stat().st_size / 1024 / 1024:.1f} MB")
+    return n_files
+
+
+def main():
+    build(ZIP_PATH, include_config=True)
 
 
 if __name__ == "__main__":

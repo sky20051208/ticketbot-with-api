@@ -465,6 +465,14 @@ CLI `python -m scanner`，網頁 `python -m scanner.web` 或雙擊根目錄 `sca
   上傳的是不篩天數 / 類型的完整一份（每筆帶 `concert` 旗標），篩選全在頁面上做。
   兩把鑰匙分開：`UPLOAD_KEY` 只在本機，`VIEW_KEY` 分享給自己人。部署 / 排程一鍵：`python ScannerWorker/deploy.py`
 
+## 發版 / 朋友端線上更新
+
+- 發版：commit + push 之後跑 `python release.py [-m "說明"]` → 打包公開更新包（[pack_friend_zip.py](pack_friend_zip.py) 的 `build()`）→ `gh release create`，版本號 `vYYYY.MM.DD[.N]` 寫進 zip 裡的 `VERSION`。`--full` 另外產生含 config.py 的完整包（新朋友私下用）
+- 朋友端：網頁版載入時問 `/api/update/check`（[update.py](update.py) `check()` 對 GitHub `releases/latest`），版本不同才在 topbar 出現「更新」按鈕；`/api/update/apply` 有卡片在跑時拒絕。開發機（有 `.git`）永遠不提示
+- **repo 是 PUBLIC，Release 的 zip 誰都能抓**：只收 git 追蹤的檔案、不含 config.py，`release.py` 打包後還會拿本機 config.py 的機密值（TOKEN / SECRET / PASSWORD / PAYMENT / USERNAME / `*_KEY`）掃整包 zip，掃到就中止不上傳。**不要把金鑰寫進會被追蹤的檔案**；新增機密欄位時名稱要符合上面的規則，掃描才認得
+- 更新時 config.py 不覆蓋，新欄位由 `merge_config()` 從 config.py.example 補（所以**新增 config 欄位一定要同步寫進 config.py.example**）
+- 2026-12-15 發現舊歷史（`b7cd215`、`deb2335`）裡有 CliProxy 帳密，已用 filter-branch 清掉並強制覆蓋 GitHub main；備份 bundle 在專案資料夾外（`ticketbotWithApi_backup_*.bundle`，確認沒問題後可刪，它還含舊歷史）
+
 ## 其他約束
 
 - **多開隔離**：每個 instance 獨立資料夾 `profiles/acc_{id}/`
