@@ -381,3 +381,29 @@ class TestBuildSeats:
             '{"loadtime":"2026/09/17 22:18:05","timestamp":1789654685123}')
 
 
+
+
+def _bigbang():
+    labels = ["【9430元票價】", "【3980元票價】", "【2980元票價】", "【輪椅席】"]
+    return [{"performance_id": str(i), "label": f"2027/02/26(五)18:30 高雄 {t}BIGBANG", "kind": "area"}
+            for i, t in enumerate(labels)]
+
+
+def test_keyword_ranks_price_split_performances():
+    def ids(**kw):
+        args = dict(date_keyword="", keyword="3980", exclude="輪椅")
+        args.update(kw)
+        return [p["performance_id"] for p in parsing.rank_performances(_bigbang(), **args)]
+    assert ids() == ["1", "0", "2"]                    # 寬鬆：命中的優先，其餘當備胎
+    assert ids(strict=True) == ["1"]
+    assert ids(keyword="3,980;2980") == ["1", "2", "0"]
+    assert sorted(ids(keyword="", mode="隨機")) == ["0", "1", "2"]   # 全場都看
+    assert ids(keyword="紅2B", strict=True) == ["0", "1", "2"]      # 票區名關鍵字：全看
+
+
+def test_price_keyword_ignores_comma_and_uses_context():
+    areas = [{"name": "A區", "price": "9,430", "avail": 5, "sold_out": False},
+             {"name": "B區", "price": "3,980", "avail": 5, "sold_out": False}]
+    pick = parsing.select_area(areas, keyword="3980", exclude="", strict=True)
+    assert pick["name"] == "B區"
+    assert parsing.select_area(areas, keyword="VIP", exclude="", strict=True, context="【VIP】")

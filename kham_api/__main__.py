@@ -101,19 +101,20 @@ class _Throttle:
 POLL_INTERVAL = 0.4
 CLEAR_COOLDOWN = 5.0
 BLOCKED_COOLDOWN = 8.0
+LIST_REFRESH = 60.0        # 場次清單多久重抓一次
 FULL_SPEED_WINDOW = 60.0   # 開跑後這段時間一律全速（沒有 T-0 也可能是人工掐點開跑）
 
 
-async def _grab(tab, date_url: str, amount: int, perf: dict | None = None) -> dict:
-    """全程頁內 fetch：選場次 → 輪詢票區 → 選位頁送單，沒搶到就無限清票等回流。
+async def _grab(tab, date_url: str, amount: int, perfs: list[dict] | None = None) -> dict:
+    """全程頁內 fetch：列場次 → 依序輪詢 → 送單，沒搶到就無限清票等回流。
     回 {cart, seat_url, perf}；cart 為 None 代表停下來了（致命錯誤），seat_url 有值就開給人接手。
 
-    perf：倒數前就選好的場次。場次網址開賣前後不會變，先給就等於 T-0 少打一發選日期頁
-    （實測 ~200ms）。開賣前還沒出現「立即訂購」的話傳 None，這裡會自己輪詢等它出現。"""
+    perfs：倒數前就抓到的場次清單。場次網址開賣前後不會變，先給就等於 T-0 少打一發選日期頁
+    （實測 ~200ms）。開賣前還沒出現「立即訂購」的話給空的，這裡會自己輪詢等它出現。"""
     started = time.monotonic()
-    seat_url = None
+    listed = time.monotonic()
     wait_perf, wait_area = _Throttle(), _Throttle()
-    accept_split = False   # 電腦配位：先只要連號，沒拿到下一輪才接受不連位，兩者交替
+    state = {"accept_split": False}   # 電腦配位：先只要連號，沒拿到下一輪才接受不連位，兩者交替
     clearing_announced = login_warned = False
 
     def _idle_wait() -> float:
@@ -128,110 +129,113 @@ async def _grab(tab, date_url: str, amount: int, perf: dict | None = None) -> di
         return CLEAR_COOLDOWN
 
     while True:
-        if perf is None:
+        if not perfs or time.monotonic() - listed > LIST_REFRESH:
             html, _ = await _fetch_page(tab, date_url)
-            if not html:
-                print(f"[NAV] 活動頁讀取失敗，{BLOCKED_COOLDOWN:.0f}s 後重試")
-                await asyncio.sleep(BLOCKED_COOLDOWN)
-                continue
-            perf = parsing.select_performance(parsing.parse_performance_links(html),
-                                              config.DATE_KEYWORD, config.EXCLUDE_AREA_KEYWORD)
-            if perf is None:
-                wait_perf("[NAV] 還沒有可訂購的場次")
-                await asyncio.sleep(_idle_wait())
-                continue
-            print(f"[NAV] 選場次: {perf['performance_id']}  {perf['label']}")
-
-        if perf["kind"] == "quantity":      # 不劃位：沒有票區頁，直接在張數頁送單
-            seat_url = perf["url"]
-            html, final = await _fetch_page(tab, seat_url)
-            if "UTK0202" not in final:
-                print(f"[NAV] 張數頁被導去 {final or '(請求失敗)'}，{BLOCKED_COOLDOWN:.0f}s 後重試")
-                await asyncio.sleep(BLOCKED_COOLDOWN)
-                continue
-            state = parsing.parse_quantity_page(html)
-            area = parsing.select_area(state["areas"], keyword=config.AREA_KEYWORD,
-                                       exclude=config.EXCLUDE_AREA_KEYWORD, amount=amount,
-                                       strict=config.CLEAR_MODE == "嚴格")
-            if not area:
-                wait_area(f"[NAV] 尚無可買票區（{len(state['areas'])} 區）")
-                await asyncio.sleep(_idle_wait())
-                continue
-            if area["area_id"] != state["selected"]:   # 票種跟著票區走，要帶 ID 重抓
-                seat_url = f"{seat_url}&PERFORMANCE_PRICE_AREA_ID={area['area_id']}"
-                html, final = await _fetch_page(tab, seat_url, log=True)
-                state = parsing.parse_quantity_page(html)
-                if state["selected"] != area["area_id"]:
-                    print("[NAV] 換票區失敗，重試")
-                    await asyncio.sleep(_idle_wait())
-                    continue
-            if parsing.logged_in(html) is False:
-                print("[NAV] ❌ 張數頁顯示未登入，送不了單。請在瀏覽器視窗重新登入")
-                return {"cart": None, "seat_url": seat_url, "perf": perf}
-            cart, reason = await kham_reserve.add_quantity(
-                tab, seat_url, state, allocate=False, area=area, amount=amount,
-                keyword=config.AREA_KEYWORD, exclude=config.EXCLUDE_AREA_KEYWORD,
-                require_full=config.REQUIRE_FULL_AMOUNT)
-            if cart or reason == kham_reserve.REASON_NO_TYPE:
-                return {"cart": cart, "seat_url": seat_url, "perf": perf}
-            delay = _idle_wait()
-            print(f"[GRAB] 這輪沒拿到（{reason}），{delay:g}s 後繼續清票")
-            await asyncio.sleep(delay)
-            continue
-
-        html, _ = await _fetch_page(tab, perf["url"])
-        if not html:
-            print(f"[NAV] 票區頁讀取失敗，{BLOCKED_COOLDOWN:.0f}s 後重試")
-            await asyncio.sleep(BLOCKED_COOLDOWN)
-            continue
-        if parsing.logged_in(html) is False and not login_warned:
-            # 掛著清票好幾小時，session 中途掉了要馬上講 —— 不然要等到有票那一刻才發現。
-            # 分頁就停在寬宏上，使用者直接在視窗重登，我們的 fetch 立刻就跟著有效
-            print("[GRAB] ⚠️ 登入已失效！請在瀏覽器視窗重新登入（清票繼續跑，但有票也送不出去）")
-            login_warned = True
-        areas = parsing.parse_areas(html)
-        area = parsing.select_area(areas, keyword=config.AREA_KEYWORD,
-                                   exclude=config.EXCLUDE_AREA_KEYWORD, amount=amount,
-                                   strict=config.CLEAR_MODE == "嚴格")
-        if not area:
-            wait_area(f"[NAV] 尚無可選票區（{len(areas)} 區，多為售完/未開）")
+            listed = time.monotonic()
+            perfs = parsing.parse_performance_links(html) or perfs
+        ranked = parsing.rank_performances(
+            perfs or [], date_keyword=config.DATE_KEYWORD, keyword=config.AREA_KEYWORD,
+            exclude=config.EXCLUDE_AREA_KEYWORD, mode=config.AREA_AUTO_SELECT_MODE,
+            strict=config.CLEAR_MODE == "嚴格")
+        if not ranked:
+            perfs = None
+            wait_perf("[NAV] 還沒有可訂購的場次")
             await asyncio.sleep(_idle_wait())
             continue
 
+        reason, delay = None, None
+        for perf in ranked:
+            status, result = await _try_perf(tab, perf, amount, state, only=len(ranked) == 1)
+            if status == "done":
+                return result
+            if status == "error":       # 頁面讀不到 / 被導走：多半被擋了，整輪先退避
+                delay = BLOCKED_COOLDOWN
+                break
+            if status == "failed":      # 送了單沒成功，下一輪重新排序
+                reason = result
+                break
+
+        if delay:
+            await asyncio.sleep(delay)
+        elif reason:
+            # 沒拿到就回頭重來（剛開跑全速，之後 5s），不因為看不懂回應而停
+            delay = _idle_wait()
+            print(f"[GRAB] 這輪沒拿到（{reason}），{delay:g}s 後繼續清票")
+            await asyncio.sleep(delay)
+        else:
+            wait_area(f"[NAV] 尚無可選票區（看了 {len(ranked)} 個場次，多為售完/未開）")
+            await asyncio.sleep(_idle_wait())
+
+
+async def _try_perf(tab, perf: dict, amount: int, state: dict, *, only: bool) -> tuple[str, object]:
+    """看一個場次，有票就送單。回 (狀態, 內容)：
+    empty 沒票 / error 頁面讀不到 / failed 送單沒成功(原因) / done 停下來(_grab 的回傳值)。"""
+    strict = config.CLEAR_MODE == "嚴格"
+    pick = dict(keyword=config.AREA_KEYWORD, exclude=config.EXCLUDE_AREA_KEYWORD, amount=amount,
+                strict=strict, mode=config.AREA_AUTO_SELECT_MODE,
+                context=parsing.label_tag(perf["label"]))
+    quantity = perf["kind"] == "quantity"      # 不劃位：沒有票區頁，直接在張數頁送單
+    html, final = await _fetch_page(tab, perf["url"])
+    if not html or (quantity and "UTK0202" not in final):
+        print(f"[NAV] 頁面讀取失敗 {final}，{BLOCKED_COOLDOWN:.0f}s 後重試")
+        return "error", None
+    if parsing.logged_in(html) is False and not state.get("login_warned"):
+        # 掛著清票好幾小時，session 中途掉了要馬上講 —— 不然要等到有票那一刻才發現。
+        # 分頁就停在寬宏上，使用者直接在視窗重登，我們的 fetch 立刻就跟著有效
+        print("[GRAB] ⚠️ 登入已失效！請在瀏覽器視窗重新登入（清票繼續跑，但有票也送不出去）")
+        state["login_warned"] = True
+
+    if quantity:
+        url = perf["url"]
+        page_state = parsing.parse_quantity_page(html)
+        area = parsing.select_area(page_state["areas"], **pick)
+        if not area:
+            return "empty", None
+        if area["area_id"] != page_state["selected"]:   # 票種跟著票區走，要帶 ID 重抓
+            url = f"{url}&PERFORMANCE_PRICE_AREA_ID={area['area_id']}"
+            html, _ = await _fetch_page(tab, url, log=True)
+            page_state = parsing.parse_quantity_page(html)
+            if page_state["selected"] != area["area_id"]:
+                print("[NAV] 換票區失敗，重試")
+                return "error", None
+        seat_html, allocate = html, False
+    else:
+        area = parsing.select_area(parsing.parse_areas(html), **pick)
+        if not area:
+            return "empty", None
         # 直接組下一頁網址、頁內 fetch：不用等座位圖 .map 載完去點，也不會讓頁面自己抓驗證碼。
         # 有「電腦配位」分頁的走配位（只填張數），其餘自行選位
         allocate = 'id="BUY_TYPE_2"' in html
-        seat_url = parsing.seat_page_url(perf["performance_id"], area)
+        url = parsing.seat_page_url(perf["performance_id"], area)
         page = "UTK0205"
         if allocate:
-            seat_url, page = seat_url.replace("UTK0205_.aspx", "UTK0201_001.aspx"), "UTK0201_001"
-        print(f"[NAV] 票區開放: {area['area_id']} {area['name']} 空位{area['avail']}")
-        seat_html, final = await _fetch_page(tab, seat_url, log=True)
+            url, page = url.replace("UTK0205_.aspx", "UTK0201_001.aspx"), "UTK0201_001"
+        print(f"[NAV] 票區開放: {pick['context']} {area['area_id']} {area['name']} 空位{area['avail']}")
+        seat_html, final = await _fetch_page(tab, url, log=True)
         if page not in final:
-            print(f"[NAV] 選位頁被導去 {final or '(請求失敗)'}，{BLOCKED_COOLDOWN:.0f}s 後重試")
-            await asyncio.sleep(BLOCKED_COOLDOWN)
-            continue
-        if parsing.logged_in(seat_html) is False:
-            print("[NAV] ❌ 選位頁顯示未登入，送不了單。請在瀏覽器視窗重新登入")
-            return {"cart": None, "seat_url": seat_url, "perf": perf}
+            print(f"[NAV] 選位頁被導去 {final or '(請求失敗)'}")
+            return "error", None
 
+    if parsing.logged_in(seat_html) is False:
+        print("[NAV] ❌ 送單頁顯示未登入，送不了單。請在瀏覽器視窗重新登入")
+        return "done", {"cart": None, "seat_url": url, "perf": perf}
+
+    common = dict(amount=amount, keyword=config.AREA_KEYWORD, exclude=config.EXCLUDE_AREA_KEYWORD,
+                  require_full=config.REQUIRE_FULL_AMOUNT)
+    if quantity or allocate:
+        cart, reason = await kham_reserve.add_quantity(
+            tab, url, parsing.parse_quantity_page(seat_html), allocate=allocate, area=area,
+            accept_split=state["accept_split"], **common)
         if allocate:
-            cart, reason = await kham_reserve.add_quantity(
-                tab, seat_url, parsing.parse_quantity_page(seat_html), allocate=True, amount=amount,
-                keyword=config.AREA_KEYWORD, exclude=config.EXCLUDE_AREA_KEYWORD,
-                require_full=config.REQUIRE_FULL_AMOUNT, accept_split=accept_split)
-            accept_split = not accept_split and amount > 1
-        else:
-            cart, reason = await kham_reserve.add_to_cart(
-                tab, seat_url, seat_html, amount=amount, keyword=config.AREA_KEYWORD,
-                exclude=config.EXCLUDE_AREA_KEYWORD, require_full=config.REQUIRE_FULL_AMOUNT)
-        if cart or reason == kham_reserve.REASON_NO_TYPE:
-            return {"cart": cart, "seat_url": seat_url, "perf": perf}
-
-        # 沒拿到就回頭重來（剛開跑全速，之後 5s），不因為看不懂回應而停
-        delay = _idle_wait()
-        print(f"[GRAB] 這輪沒拿到（{reason}），{delay:g}s 後繼續清票")
-        await asyncio.sleep(delay)
+            state["accept_split"] = not state["accept_split"] and amount > 1
+    else:
+        cart, reason = await kham_reserve.add_to_cart(tab, url, seat_html, **common)
+    # 沒有符合的票種：只有這一場可看時重試無用，多場的話換下一場
+    if cart or (reason == kham_reserve.REASON_NO_TYPE and only):
+        return "done", {"cart": cart, "seat_url": url, "perf": perf}
+    if reason == kham_reserve.REASON_NO_TYPE:
+        return "empty", None
+    return "failed", reason
 
 
 async def main_async():
@@ -259,13 +263,15 @@ async def main_async():
     await goto(tab, date_url)
     html, _ = await _fetch_page(tab, date_url)
     perfs = parsing.parse_performance_links(html)
-    chosen = None
     if perfs:
         for p in perfs:
             print(f"[NAV] 場次 {p['performance_id']}（{p['kind']}）{p['label']}")
-        chosen = parsing.select_performance(perfs, config.DATE_KEYWORD, config.EXCLUDE_AREA_KEYWORD)
-        print(f"[NAV] 預計選: {chosen['label'] if chosen else '(沒有符合的場次)'}"
-              + ("（T-0 直接打這場的票區頁，省一發選日期頁）" if chosen else ""))
+        ranked = parsing.rank_performances(
+            perfs, date_keyword=config.DATE_KEYWORD, keyword=config.AREA_KEYWORD,
+            exclude=config.EXCLUDE_AREA_KEYWORD, mode=config.AREA_AUTO_SELECT_MODE,
+            strict=config.CLEAR_MODE == "嚴格")
+        print(f"[NAV] 搶票範圍: {len(ranked)} 個場次（{config.CLEAR_MODE} / {config.AREA_AUTO_SELECT_MODE}"
+              f" / 關鍵字 {config.AREA_KEYWORD or '無'}）")
     else:
         print("[NAV] 活動頁目前沒有可訂購的場次（開賣前正常；已開賣就檢查 PRODUCT_ID）")
 
@@ -285,7 +291,7 @@ async def main_async():
         print("[TIMER] 定時啟動已關閉，直接開搶")
 
     amount = int(config.TICKET_AMOUNT or 1)
-    result = await _grab(tab, date_url, amount, perf=chosen)
+    result = await _grab(tab, date_url, amount, perfs=perfs)
     cart, seat_url, perf = result["cart"], result["seat_url"], result["perf"]
     if cart:
         print(f"[SUCCESS] 🎉 已加入購物車！導航去結帳: {cart}")

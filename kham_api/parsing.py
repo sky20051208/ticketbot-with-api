@@ -17,6 +17,7 @@
 """
 import re
 import json
+import random
 import html as _html
 
 
@@ -103,6 +104,47 @@ def select_performance(perfs: list[dict], date_keyword: str, exclude: str = "") 
     return perfs[0]
 
 
+def label_tag(label: str) -> str:
+    """場次列裡的【…】。大場常把每個票價拆成一個「場次」（【3980元票價】），關鍵字要能比到這裡。
+    只取【】：整列文字會列出全部票價（「2840、3280…」），拿來比會每場都命中。"""
+    return "".join(re.findall(r"【[^】]*】", label or ""))
+
+
+def _hay(text: str) -> str:
+    return text.casefold().replace(",", "")      # 頁面寫 3,980，使用者打 3980
+
+
+def _hit(subs: list[str], text: str) -> bool:
+    return all(s.replace(",", "") in _hay(text) for s in subs)
+
+
+def _arrange(items: list, mode: str) -> list:
+    if mode == "隨機":
+        return random.sample(items, len(items))
+    return items[::-1] if mode == "由下而上" else list(items)
+
+
+def rank_performances(perfs: list[dict], *, date_keyword: str, keyword: str, exclude: str,
+                      mode: str = "", strict: bool = False) -> list[dict]:
+    """這一輪要依序看哪些場次。日期關鍵字有命中就只留命中的；排除字硬排除；
+    【】命中關鍵字的照關鍵字順位排前面，同一級依 mode（隨機 / 由下而上 / 頁面順序）。
+    strict 且有場次的【】命中 → 只看命中的；都沒命中就全看（關鍵字可能是票區名）。"""
+    for ek in _excludes(exclude):
+        perfs = [p for p in perfs if ek not in p["label"]]
+    date = (date_keyword or "").strip()
+    if date and any(date in p["label"] for p in perfs):
+        perfs = [p for p in perfs if date in p["label"]]
+    groups = _keyword_groups(keyword)
+    ranks = [next((i for i, g in enumerate(groups) if _hit(g, label_tag(p["label"]))), len(groups))
+             for p in perfs]
+    ordered = []
+    for r in sorted(set(ranks)):
+        if strict and r == len(groups) and ordered:
+            break
+        ordered += _arrange([p for p, x in zip(perfs, ranks) if x == r], mode)
+    return ordered
+
+
 def parse_areas(html: str) -> list[dict]:
     """UTK0204 票區頁：<tr class="status_tr[ Soldout]" rel="a12 a13" id="{AREA_ID}"> → 票區清單。
     回 [{area_id, name, price, avail(空位數), sold_out, groups}]。
@@ -130,15 +172,18 @@ def parse_areas(html: str) -> list[dict]:
 
 
 def select_area(areas: list[dict], *, keyword: str, exclude: str,
-                amount: int = 1, strict: bool = False) -> dict | None:
+                amount: int = 1, strict: bool = False, mode: str = "",
+                context: str = "") -> dict | None:
     """依 config 選票區。
 
     - exclude（`;` 分隔）硬排除，比對票區名與票價
     - keyword 依優先序找第一組有命中的；同一組裡剩餘 >= amount 的優先
       （剩 1 張的區送 2 張只會被打回，白燒一輪驗證碼）
     - 全沒命中：strict=True 回 None（嚴格清票），否則退回有票的第一區
+    - mode：隨機 / 由下而上 決定同一級裡誰算「第一」
+    - context：場次的【】文字，一起算進關鍵字比對
     """
-    pool = [a for a in areas if not a["sold_out"] and a["avail"] > 0]
+    pool = _arrange([a for a in areas if not a["sold_out"] and a["avail"] > 0], mode)
     for ek in _excludes(exclude):
         pool = [a for a in pool if ek not in a["name"] and ek not in a["price"]]
     if not pool:
@@ -149,8 +194,7 @@ def select_area(areas: list[dict], *, keyword: str, exclude: str,
         return (enough or cands)[0]
 
     for subs in _keyword_groups(keyword):
-        matched = [a for a in pool
-                   if all(s in a["name"].casefold() or s in a["price"].casefold() for s in subs)]
+        matched = [a for a in pool if _hit(subs, f"{context} {a['name']} {a['price']}")]
         if matched:
             return _best(matched)
     if strict and _keyword_groups(keyword):
