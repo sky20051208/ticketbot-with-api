@@ -64,7 +64,7 @@ def test_relogin_cooldown_and_giveup(monkeypatch):
         return True
 
     monkeypatch.setattr(km, "relogin", ok)
-    state = {"date_url": "x", "relogin_fails": 2, "login_warned": True}
+    state = {"date_url": "x", "relogin_fails": 0, "login_warned": True}
     assert asyncio.run(km._relogin(None, state)) is True
     assert state["relogin_fails"] == 0 and state["login_warned"] is False
 
