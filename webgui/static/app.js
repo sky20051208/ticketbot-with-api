@@ -137,6 +137,15 @@ function applyCustomerForm(card, form) {
     el.value = v;
     if (fire) el.dispatchEvent(new Event("change"));
   };
+  // 先清空上一位客人留在卡片上的東西（保留 START TIME / 定時 / WATCH URL / 代理 / 出口 IP 等排程設定）
+  for (const sel of [".f-slug", ".f-qty", ".f-area", ".f-exclude", ".f-date", ".f-presale", ".f-fee", ".f-cookie"]) {
+    const el = card.querySelector(sel);
+    if (el) el.value = "";
+  }
+  setVal(".f-areamode", "關鍵字優先", true);
+  setVal(".f-clearmode", "寬鬆");
+  const prof = card.querySelector(".f-profile");
+  if (prof) prof.value = "";
   const url = form["活動網址"] || "";
   if (url) {
     const { platform, slug } = parseActivityUrl(url);
@@ -146,11 +155,16 @@ function applyCustomerForm(card, form) {
   const qty = (form["張數"] || "").match(/\d+/);
   if (qty) setVal(".f-qty", qty[0]);
   const area = (form["價位/位置"] || "").replace(/[；，,、]/g, ";").trim();
-  if (area) {
+  // 客人寫「隨」「隨機」「不限」= 不挑位置：用隨機模式，別把這個字當關鍵字去比對（會整場比不到）
+  if (/^(隨|隨機|隨便|全場隨機|不限|都可以|都行|皆可|任何|都好)$/.test(area)) {
+    setVal(".f-areamode", "隨機", true);
+  } else if (area) {
     setVal(".f-areamode", "關鍵字優先", true);            // change → 解鎖關鍵字欄
     setVal(".f-area", area);
   }
-  if (form["演唱會日期"]) setVal(".f-date", form["演唱會日期"]);
+  // 「全場」「不限」= 不限定場次，日期留空（當關鍵字會一場都比不到）
+  const date = (form["演唱會日期"] || "").trim();
+  if (date && !/^(全場|全部|不限|都可以|都行|皆可|隨|隨機|任何)$/.test(date)) setVal(".f-date", date);
   if (form["會員碼"]) setVal(".f-presale", form["會員碼"]);
   const fee = (form["代搶費"] || "").replace(/[,，]/g, "").match(/\d+/);
   if (fee) setVal(".f-fee", fee[0]);
