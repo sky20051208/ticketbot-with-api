@@ -148,7 +148,7 @@ function applyCustomerForm(card, form) {
   setVal(".f-areamode", "關鍵字優先", true);
   setVal(".f-clearmode", "寬鬆");
   const prof = card.querySelector(".f-profile");
-  if (prof) prof.value = "";
+  if (prof) { prof.value = MANUAL_COOKIE; prof.dispatchEvent(new Event("change")); }   // 回到「不用 profile」
   const url = form["活動網址"] || "";
   if (url) {
     const { platform, slug } = parseActivityUrl(url);
