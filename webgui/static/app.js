@@ -140,8 +140,8 @@ function applyCustomerForm(card, form) {
     el.value = v;
     if (fire) el.dispatchEvent(new Event("change"));
   };
-  // 先清空上一位客人留在卡片上的東西（保留 START TIME / 定時 / WATCH URL / 代理 / 出口 IP 等排程設定）
-  for (const sel of [".f-slug", ".f-qty", ".f-area", ".f-exclude", ".f-date", ".f-presale", ".f-fee", ".f-cookie"]) {
+  // 先清空上一位客人留在卡片上的東西（保留 START TIME / 定時 / EXCLUDE / WATCH URL / 代理 / 出口 IP 等排程設定）
+  for (const sel of [".f-slug", ".f-qty", ".f-area", ".f-date", ".f-presale", ".f-fee", ".f-cookie"]) {
     const el = card.querySelector(sel);
     if (el) el.value = "";
   }
