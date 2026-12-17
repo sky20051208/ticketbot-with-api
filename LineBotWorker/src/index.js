@@ -16,6 +16,8 @@
  *   LINE_CHANNEL_SECRET        驗 webhook 簽章用
  *   ADMIN_KEY                  webgui 打 /api/customers 要帶的密鑰，跟 config.py 的
  *                              LINE_WORKER_ADMIN_KEY 要一致
+ *   PUBLIC_URL                 Worker 對外網址（例 https://linebot-ticket.xxx.workers.dev，
+ *                              無結尾斜線）。有設才會用網頁表單，沒設退回文字表單。
  *   OWNER_LINE_USER_ID         你自己的 LINE userId（選填）。有設的話，客人填好搶票
  *                              資料會額外 push 一則訊息通知你（取代本機版的 winsound 響鈴，
  *                              因為 Worker 跑在雲端、沒辦法讓你的電腦發出聲音）。
@@ -86,6 +88,14 @@ async function reply(env, replyToken, text) {
     replyToken,
     messages: texts.map(t => ({ type: "text", text: t })),
   });
+  if (res.status !== 200) {
+    console.error(`[LINE] reply 失敗 HTTP ${res.status}: ${await res.text()}`);
+  }
+}
+
+async function replyRaw(env, replyToken, messages) {
+  if (!replyToken) return;
+  const res = await lineApi(env, "POST", "/v2/bot/message/reply", { replyToken, messages });
   if (res.status !== 200) {
     console.error(`[LINE] reply 失敗 HTTP ${res.status}: ${await res.text()}`);
   }
@@ -193,27 +203,180 @@ async function handleEvent(env, ev) {
   // 因為客人可能在備註裡寫到「搶票」。
   if (pending && pending.stage === "form" && text.includes("帳號") && text.includes("密碼")) {
     await clearPending(env, userId);
-    const fields = parseForm(text);
-    // customers.concert 存「日期 網址」：GUI 客人下拉看得到日期，網址之後拿來 parse 平台 / 活動代碼
-    const concert = [fields["演唱會日期"], fields["活動網址"]].filter(Boolean).join(" ");
-    // 姓名：舊資料有就沿用（之前登記的本名，對帳用），沒有才用 LINE 暱稱
-    const existing = await env.DB.prepare("SELECT name FROM customers WHERE user_id = ?")
-      .bind(userId).first();
-    const name = (existing && existing.name) || await displayName(env, userId);
-    // 帳密也存（webgui「建立 Profile」分頁要顯示）；/api/customers 有 ADMIN_KEY 擋
-    const total = await upsertCustomer(env, userId, name, concert, JSON.stringify(fields));
-    console.log(`[BIND] 姓名=${name} 演唱會日期=${concert} userId=${userId} 共 ${total} 位`);
-    // 只通知有人填好，推播不帶帳密
-    await push(env, env.OWNER_LINE_USER_ID, `🔔 ${name} 填好搶票資料了，請到聊天室確認`);
-    await reply(env, replyToken, doneText(platformName(fields["活動網址"])));
+    await saveForm(env, userId, parseForm(text));
+    await reply(env, replyToken, doneText(platformName(parseForm(text)["活動網址"])));
+    return;
+  }
+
+  if (text === "文字表單") {
+    await setPending(env, userId, "form", null);
+    await reply(env, replyToken, [FORM_TEXT, FORM_TEMPLATE]);
     return;
   }
 
   if (matchesAny(text, TICKET_KEYWORDS)) {
     await setPending(env, userId, "form", null);
+    if (env.PUBLIC_URL) {
+      // 網頁表單：按鈕開啟，欄位有說明跟下拉，不用客人複製貼上
+      const link = `${env.PUBLIC_URL}/form?t=${await signToken(env, userId)}`;
+      await replyRaw(env, replyToken, [{
+        type: "template",
+        altText: "請點開連結填寫搶票資料",
+        template: {
+          type: "buttons",
+          text: "請點下方按鈕填寫搶票資料（約 1 分鐘），每一欄都有說明。填完會自動通知我們。",
+          actions: [
+            { type: "uri", label: "填寫搶票資料", uri: link },
+            { type: "message", label: "改用文字填寫", text: "文字表單" },
+          ],
+        },
+      }]);
+      return;
+    }
     await reply(env, replyToken, [FORM_TEXT, FORM_TEMPLATE]);
     return;
   }
+}
+
+// 存客人填好的表單（文字貼回 / 網頁表單共用）並通知你
+async function saveForm(env, userId, fields) {
+  // customers.concert 存「日期 網址」：GUI 客人下拉看得到日期，網址之後拿來 parse 平台 / 活動代碼
+  const concert = [fields["演唱會日期"], fields["活動網址"]].filter(Boolean).join(" ");
+  // 姓名：舊資料有就沿用（之前登記的本名，對帳用），沒有才用 LINE 暱稱
+  const existing = await env.DB.prepare("SELECT name FROM customers WHERE user_id = ?")
+    .bind(userId).first();
+  const name = (existing && existing.name) || await displayName(env, userId);
+  // 帳密也存（webgui「建立 Profile」分頁要顯示）；/api/customers 有 ADMIN_KEY 擋
+  const total = await upsertCustomer(env, userId, name, concert, JSON.stringify(fields));
+  console.log(`[BIND] 姓名=${name} 演唱會日期=${concert} userId=${userId} 共 ${total} 位`);
+  // 只通知有人填好，推播不帶帳密
+  await push(env, env.OWNER_LINE_USER_ID, `🔔 ${name} 填好搶票資料了，請到聊天室確認`);
+}
+
+// ---------- 網頁表單（/form） ----------
+// 連結帶簽章 token：userId.到期時間.HMAC（用 LINE_CHANNEL_SECRET 簽，不用多設 secret）。
+// 只有 bot 發給客人的連結有效，客人不用登入 LINE Login / LIFF。
+
+const FORM_TOKEN_TTL_MS = 24 * 60 * 60 * 1000;
+
+function b64url(buf) {
+  return btoa(String.fromCharCode(...new Uint8Array(buf)))
+    .replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+
+async function hmac(env, data) {
+  const key = await crypto.subtle.importKey(
+    "raw", new TextEncoder().encode(env.LINE_CHANNEL_SECRET),
+    { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  return b64url(await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(data)));
+}
+
+async function signToken(env, userId) {
+  const payload = `${userId}.${Date.now() + FORM_TOKEN_TTL_MS}`;
+  return `${payload}.${await hmac(env, payload)}`;
+}
+
+// 回 userId，無效 / 過期回 null
+async function verifyToken(env, token) {
+  const parts = (token || "").split(".");
+  if (parts.length !== 3) return null;
+  const [userId, exp, sig] = parts;
+  if (sig !== await hmac(env, `${userId}.${exp}`)) return null;
+  if (Date.now() > Number(exp)) return null;
+  return userId;
+}
+
+const esc = s => String(s ?? "").replace(/[&<>"']/g,
+  c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+
+const PAGE_CSS = `
+body{font-family:-apple-system,"Noto Sans TC",sans-serif;margin:0;background:#f4f5f7;color:#222}
+.w{max-width:520px;margin:0 auto;padding:16px}
+h1{font-size:20px;margin:8px 0 12px}
+.card{background:#fff;border-radius:12px;padding:14px 16px;margin-bottom:12px;box-shadow:0 1px 3px #0001}
+label{display:block;font-weight:600;margin-bottom:4px}
+.hint{font-size:13px;color:#666;margin:2px 0 8px;line-height:1.5}
+input,select,textarea{width:100%;box-sizing:border-box;font-size:16px;padding:10px;border:1px solid #ccc;border-radius:8px;background:#fff}
+button{width:100%;font-size:17px;padding:14px;border:0;border-radius:10px;background:#06c755;color:#fff;font-weight:700}
+.req{color:#d33}.warn{background:#fff6e0;border-radius:8px;padding:10px;font-size:13px;line-height:1.6}
+`;
+
+function page(title, body) {
+  return new Response(
+    `<!doctype html><html lang="zh-Hant"><head><meta charset="utf-8">` +
+    `<meta name="viewport" content="width=device-width,initial-scale=1">` +
+    `<title>${esc(title)}</title><style>${PAGE_CSS}</style></head><body><div class="w">${body}</div></body></html>`,
+    { headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" } });
+}
+
+function field(name, label, hint, input, required = true) {
+  return `<div class="card"><label>${label}${required ? ' <span class="req">*</span>' : ""}</label>` +
+    (hint ? `<div class="hint">${hint}</div>` : "") + input + `</div>`;
+}
+
+function formPage(token, prev) {
+  const v = k => esc(prev[k] || "");
+  const opt = (list, cur) => list.map(o => `<option${o === cur ? " selected" : ""}>${o}</option>`).join("");
+  const body =
+    `<h1>搶票資料</h1>` +
+    `<form method="post" action="/form">` +
+    `<input type="hidden" name="t" value="${esc(token)}">` +
+    field("活動網址", "活動網址", "到售票網站找到「該場演唱會」，複製網址貼上。<br>售票網站傳送門：" +
+      `<a href="https://tixcraft.com/activity" target="_blank">拓元</a>｜<a href="https://ticketplus.com.tw/" target="_blank">遠大</a>｜<a href="https://kktix.com/" target="_blank">KKTIX</a>｜<a href="https://kham.com.tw/" target="_blank">寬宏</a>｜<a href="https://ticket.ibon.com.tw/" target="_blank">ibon</a>` +
+      "<br>例：https://tixcraft.com/activity/detail/26_xxxxx",
+      `<input name="活動網址" required value="${v("活動網址")}" placeholder="https://...">`) +
+    field("演唱會日期", "要搶哪一天", "例：12/25，有多場請寫清楚是哪一場；只有一場就寫「全場」",
+      `<input name="演唱會日期" required value="${v("演唱會日期")}">`) +
+    field("登入方式", "你平常用什麼登入該售票網站？", "我們會用你的帳號幫你搶，請選你註冊時用的方式",
+      `<select name="登入方式" required><option value="">請選擇</option>${opt(["拓元-fb", "拓元-google", "遠大帳號", "寬宏帳號", "KKTIX 帳號", "ibon 帳號"], prev["登入方式"])}</select>`) +
+    field("帳號", "帳號", "拓元請填 fb 或 google 的帳號（email 或手機）；其他平台填該站帳號",
+      `<input name="帳號" required value="${v("帳號")}" autocomplete="off">`) +
+    field("密碼", "密碼", "只用於幫你搶票，搶到後我們會立刻登出，不會改動你的帳號",
+      `<input name="密碼" required value="${v("密碼")}" autocomplete="off">`) +
+    field("價位/位置", "想搶的價位 / 位置（依順序）", "用分號 ; 隔開，最後一格填你可以接受的價位。<br>例：<b>搖滾A;搖滾B;6800</b> → 先搶搖滾A，沒有再搶搖滾B，都沒有就找接近 6800 的位置",
+      `<input name="價位/位置" required value="${v("價位/位置")}">`) +
+    field("張數", "張數", "", `<select name="張數" required>${opt(["1", "2", "3", "4"], prev["張數"] || "2")}</select>`) +
+    field("是否同意清票時以全場隨機", "沒搶到想要的，要不要幫你「清票」？",
+      "開賣後常會陸續釋出退票。<br>選「是」：想要的都沒了，就隨機搶任何還有的位置（比較容易搶到，位置不一定好）<br>選「否」：只搶你填的價位 / 位置，沒有就不買",
+      `<select name="是否同意清票時以全場隨機" required>${opt(["是", "否"], prev["是否同意清票時以全場隨機"] || "是")}</select>`) +
+    field("會員碼", "會員預購碼 / 序號", "有才填，沒有就空白",
+      `<input name="會員碼" value="${v("會員碼")}">`, false) +
+    field("備註", "備註", "有其他需求寫在這裡",
+      `<textarea name="備註" rows="3">${v("備註")}</textarea>`, false) +
+    `<div class="warn">⚠️ 搶到票後請等我們通知，<b>不要自己先登入該帳號</b>（同時登入可能被鎖）。` +
+    `搶到的票只保留約 10 分鐘，請先完成匯款再結帳。</div><br>` +
+    `<button type="submit">送出</button></form>`;
+  return page("搶票資料", body);
+}
+
+async function handleFormPage(env, request, url) {
+  if (request.method === "GET") {
+    const token = url.searchParams.get("t") || "";
+    const userId = await verifyToken(env, token);
+    if (!userId) return page("連結失效", `<h1>連結已失效</h1><p>請回 LINE 重新輸入「搶票」取得新的連結。</p>`);
+    const row = await env.DB.prepare("SELECT form FROM customers WHERE user_id = ?").bind(userId).first();
+    let prev = {};
+    try { prev = row && row.form ? JSON.parse(row.form) : {}; } catch (_) {}
+    return formPage(token, prev);
+  }
+  if (request.method === "POST") {
+    const data = await request.formData();
+    const userId = await verifyToken(env, data.get("t"));
+    if (!userId) return page("連結失效", `<h1>連結已失效</h1><p>請回 LINE 重新輸入「搶票」。</p>`);
+    const fields = {};
+    for (const k of ["活動網址", "演唱會日期", "登入方式", "帳號", "密碼", "價位/位置", "張數",
+                     "是否同意清票時以全場隨機", "會員碼", "備註"]) {
+      fields[k] = String(data.get(k) || "").trim().slice(0, 500);
+    }
+    if (!/^https?:\/\//i.test(fields["活動網址"])) {
+      return page("網址不對", `<h1>活動網址要以 https:// 開頭</h1><p>請按上一頁修正後再送出。</p>`);
+    }
+    await clearPending(env, userId);
+    await saveForm(env, userId, fields);
+    await push(env, userId, doneText(platformName(fields["活動網址"])));
+    return page("完成", `<h1>✅ 已收到</h1><p>詳細說明已傳到 LINE，請回 LINE 查看。<br>搶到票我們會第一時間通知你。</p>`);
+  }
+  return new Response("method not allowed", { status: 405 });
 }
 
 // 填完表單的回覆。「拓元帳號」那兩處依活動網址換成對應平台
@@ -397,6 +560,10 @@ export default {
         ));
         return new Response("OK", { status: 200 });
       }
+    }
+
+    if (url.pathname === "/form") {
+      return handleFormPage(env, request, url);
     }
 
     if (url.pathname.startsWith("/api/customers")) {
