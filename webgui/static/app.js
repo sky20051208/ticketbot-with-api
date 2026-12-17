@@ -125,7 +125,10 @@ function parseActivityUrl(raw) {
     return { platform: "KKTIX", slug: m ? m[1] : url };
   }
   if (/ticketplus\.com\.tw/i.test(url)) return { platform: "TICKETPLUS", slug: url };
-  if (/kham\.com\.tw/i.test(url))       return { platform: "KHAM", slug: url };
+  if (/kham\.com\.tw/i.test(url)) {
+    m = url.match(/PRODUCT_ID=([A-Za-z0-9]+)/i);          // 寬宏只要 PRODUCT_ID（套票頁沒有，就原樣給）
+    return { platform: "KHAM", slug: m ? m[1] : url };
+  }
   if (/ibon\.com\.tw/i.test(url))       return { platform: "IBON", slug: url };
   return { platform: null, slug: url };
 }
