@@ -305,6 +305,8 @@ async def profile_create(req: ProfileCreateReq):
            "--name", name, "--platform", req.platform, "--wait-chrome"]
     if req.fixed_ip:
         cmd.append("--fixed-ip")
+    if req.user_id.strip():
+        cmd += ["--user-id", req.user_id.strip()]   # 拓元 FB 客人：create_profile 自己現抓表單帳密自動登入
     proc = await asyncio.create_subprocess_exec(
         *cmd, cwd=str(PROJECT_DIR), stdin=asyncio.subprocess.DEVNULL,
         stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT,

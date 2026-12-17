@@ -60,6 +60,9 @@ import sys
 import random
 import string
 import hashlib
+import time
+import socket
+import threading
 import argparse
 import subprocess
 
@@ -171,6 +174,8 @@ def main():
                         help="自訂登入起始 URL（覆蓋 --platform）")
     parser.add_argument("--fixed-ip", action="store_true",
                         help="同一個 --name 每次都拿同一個 proxy IP（預設每次跑都換新 IP）")
+    parser.add_argument("--user-id", default="",
+                        help="客人 LINE userId；拓元且客人登入方式是 FB 時，自動填他表單上的 FB 帳密（停在批准畫面）")
     parser.add_argument("--wait-chrome", action="store_true",
                         help="不等 Enter，Chrome 視窗關掉就結束（profile 網頁 profile_web 用）")
     args = parser.parse_args()
@@ -214,6 +219,22 @@ def main():
             proxy_applied = True
             _show_exit_ip(proxy_url)
 
+    # 拓元 + 客人是 FB 登入：多開 debug port 讓 fb_login 接管填帳密（帳密現抓、不落地）
+    fb_login_args = None
+    if args.platform == "tixcraft" and args.user_id and not args.url:
+        import customer_form
+        form = customer_form.fetch(args.user_id)
+        pair = customer_form.login_pair(form)
+        if customer_form.is_fb(form) and pair:
+            with socket.socket() as sk:
+                sk.bind(("127.0.0.1", 0))
+                debug_port = sk.getsockname()[1]
+            cmd.append(f"--remote-debugging-port={debug_port}")
+            fb_login_args = (debug_port, *pair)
+            print("[FB] 客人是 FB 登入且表單有帳密 → 稍後自動填寫")
+        else:
+            print("[FB] 客人表單不是 FB 登入或沒帳密 → 手動登入")
+
     # 有用 proxy 時先開首頁暖機，不直衝登入頁（見 PLATFORM_HOME 說明）；
     # 直連沒有「陌生 IP」問題，維持原本直接開登入頁的行為。
     start_url = PLATFORM_HOME[args.platform] if proxy_applied else login_url
@@ -221,6 +242,16 @@ def main():
 
     # 用一般 Chrome 開（非 Selenium）→ Google 登入不會被擋
     proc = subprocess.Popen(cmd)
+    if fb_login_args:
+        import fb_login
+
+        def _auto_fb():
+            time.sleep(10 if proxy_applied else 4)   # 讓 Chrome 起來（用 proxy 時多等，不直衝登入頁）
+            try:
+                print("[FB] " + fb_login.MESSAGES[fb_login.run(*fb_login_args, log=print)], flush=True)
+            except Exception as e:
+                print(f"[FB] 自動登入出錯（請手動登入）: {e!r}", flush=True)
+        threading.Thread(target=_auto_fb, daemon=True).start()
 
     print("=" * 56)
     if proxy_applied:
