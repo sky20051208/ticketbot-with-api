@@ -217,23 +217,38 @@ async function handleEvent(env, ev) {
     if (env.PUBLIC_URL) {
       // 網頁表單：按鈕開啟，欄位有說明跟下拉，不用客人複製貼上
       const link = `${env.PUBLIC_URL}/form?t=${await signToken(env, userId)}`;
-      // 填過的客人（資料庫已有表單）：按鈕改成「修改資料」，開同一頁、帶入上次內容
-      const prev = await env.DB.prepare("SELECT form FROM customers WHERE user_id = ?")
-        .bind(userId).first();
-      const filled = !!(prev && prev.form);
+      const orders = await listOrders(env, userId);
+      if (!orders.length) {
+        await replyRaw(env, replyToken, [{
+          type: "template",
+          altText: "請點開連結填寫搶票資料",
+          template: {
+            type: "buttons",
+            text: "請點下方按鈕填寫搶票資料（約 1 分鐘），每一欄都有說明。填完會自動通知我們。",
+            actions: [{ type: "uri", label: "填寫搶票資料", uri: link }],
+          },
+        }]);
+        return;
+      }
+      // 已有訂單：每筆一張卡（修改 / 刪除），最後一張「新增一場」。LINE 輪播上限 10 張
+      const shown = orders.slice(-9);
+      const columns = [];
+      for (const o of shown) {
+        const olink = `${env.PUBLIC_URL}/form?t=${await signToken(env, userId, o.id)}`;
+        columns.push({
+          text: orderLabel(o.form).slice(0, 110),
+          actions: [{ type: "uri", label: "修改訂單", uri: olink },
+                    { type: "postback", label: "刪除訂單", data: `del_ask:${o.id}` }],
+        });
+      }
+      columns.push({
+        text: `目前有 ${orders.length} 筆搶票訂單。想再登記另一場演唱會，請按「新增一場」。`,
+        actions: [{ type: "uri", label: "＋新增一場", uri: link },
+                  { type: "postback", label: "先不用", data: "noop" }],
+      });
       await replyRaw(env, replyToken, [{
-        type: "template",
-        altText: filled ? "搶票訂單：修改或刪除" : "請點開連結填寫搶票資料",
-        template: {
-          type: "buttons",
-          text: filled
-            ? "您已填過搶票資料。要更改請按「修改訂單」（會帶入上次的內容）；不搶了請按「刪除訂單」。"
-            : "請點下方按鈕填寫搶票資料（約 1 分鐘），每一欄都有說明。填完會自動通知我們。",
-          actions: filled
-            ? [{ type: "uri", label: "修改訂單", uri: link },
-               { type: "postback", label: "刪除訂單", data: "del_ask" }]
-            : [{ type: "uri", label: "填寫搶票資料", uri: link }],
-        },
+        type: "template", altText: "您的搶票訂單：修改、刪除或新增一場",
+        template: { type: "carousel", columns },
       }]);
       return;
     }
@@ -242,19 +257,57 @@ async function handleEvent(env, ev) {
   }
 }
 
-// 存客人填好的表單（文字貼回 / 網頁表單共用）並通知你
-async function saveForm(env, userId, fields) {
-  // customers.concert 存「日期 網址」：GUI 客人下拉看得到日期，網址之後拿來 parse 平台 / 活動代碼
+// ---------- 訂單（一位客人可以有多筆，例如同時登記寬宏跟拓元） ----------
+
+async function listOrders(env, userId) {
+  const { results } = await env.DB.prepare(
+    "SELECT id, form FROM orders WHERE user_id = ? ORDER BY id").bind(userId).all();
+  return results.map(r => ({ id: r.id, form: safeParse(r.form) || {} }));
+}
+
+function safeParse(v) { try { return v ? JSON.parse(v) : null; } catch (_) { return null; } }
+
+// 訂單的一行描述：寬宏｜全場｜P1IDAX7V｜2張
+function orderLabel(form) {
+  const url = form["活動網址"] || "";
+  const m = url.match(/PRODUCT_ID=([A-Za-z0-9]+)/i) || url.match(/\/(?:detail|game|events)\/([^/?#]+)/i);
+  return [platformName(url), form["演唱會日期"] || "全場", m && m[1].slice(0, 16),
+          form["張數"] && `${form["張數"]}張`].filter(Boolean).join("｜");
+}
+
+// customers.form / concert 永遠 = 最新一筆訂單（舊版 GUI 只認這欄，也當「最近登記了什麼」）；沒訂單就清空
+async function syncCustomerForm(env, userId) {
+  const orders = await listOrders(env, userId);
+  const last = orders[orders.length - 1];
+  const concert = last ? [last.form["演唱會日期"], last.form["活動網址"]].filter(Boolean).join(" ") : "";
+  await env.DB.prepare("UPDATE customers SET form = ?, concert = ? WHERE user_id = ?")
+    .bind(last ? JSON.stringify(last.form) : null, concert, userId).run();
+}
+
+// 存客人填好的表單（文字貼回 / 網頁表單共用）並通知你。orderId>0 = 修改那筆，否則新增一筆
+async function saveForm(env, userId, fields, orderId = 0) {
   const concert = [fields["演唱會日期"], fields["活動網址"]].filter(Boolean).join(" ");
   // 姓名：舊資料有就沿用（之前登記的本名，對帳用），沒有才用 LINE 暱稱
   const existing = await env.DB.prepare("SELECT name FROM customers WHERE user_id = ?")
     .bind(userId).first();
   const name = (existing && existing.name) || await displayName(env, userId);
-  // 帳密也存（webgui「建立 Profile」分頁要顯示）；/api/customers 有 ADMIN_KEY 擋
-  const total = await upsertCustomer(env, userId, name, concert, JSON.stringify(fields));
-  console.log(`[BIND] 姓名=${name} 演唱會日期=${concert} userId=${userId} 共 ${total} 位`);
+  const json = JSON.stringify(fields);
+  const total = await upsertCustomer(env, userId, name, concert, json);
+  let isNew = true;
+  if (orderId > 0) {
+    const res = await env.DB.prepare("UPDATE orders SET form = ? WHERE id = ? AND user_id = ?")
+      .bind(json, orderId, userId).run();
+    isNew = res.meta.changes === 0;     // 那筆已被刪掉就當新增
+  }
+  if (isNew) {
+    await env.DB.prepare("INSERT INTO orders (user_id, form, created_at) VALUES (?, ?, ?)")
+      .bind(userId, json, Date.now()).run();
+  }
+  await syncCustomerForm(env, userId);
+  console.log(`[BIND] 姓名=${name} ${isNew ? "新增" : "修改"}訂單 ${orderLabel(fields)} userId=${userId} 共 ${total} 位`);
   // 只通知有人填好，推播不帶帳密
-  await push(env, env.OWNER_LINE_USER_ID, `🔔 ${name} 填好搶票資料了，請到聊天室確認`);
+  await push(env, env.OWNER_LINE_USER_ID,
+    `🔔 ${name} ${isNew ? "新增" : "修改"}了搶票資料：${orderLabel(fields)}，請到聊天室確認`);
 }
 
 // ---------- 網頁表單（/form） ----------
@@ -275,19 +328,20 @@ async function hmac(env, data) {
   return b64url(await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(data)));
 }
 
-async function signToken(env, userId) {
-  const payload = `${userId}.${Date.now() + FORM_TOKEN_TTL_MS}`;
+// orderId = 0 代表新增一筆；>0 = 修改那筆訂單
+async function signToken(env, userId, orderId = 0) {
+  const payload = `${userId}.${orderId}.${Date.now() + FORM_TOKEN_TTL_MS}`;
   return `${payload}.${await hmac(env, payload)}`;
 }
 
-// 回 userId，無效 / 過期回 null
+// 回 {userId, orderId}，無效 / 過期回 null
 async function verifyToken(env, token) {
   const parts = (token || "").split(".");
-  if (parts.length !== 3) return null;
-  const [userId, exp, sig] = parts;
-  if (sig !== await hmac(env, `${userId}.${exp}`)) return null;
+  if (parts.length !== 4) return null;
+  const [userId, orderId, exp, sig] = parts;
+  if (sig !== await hmac(env, `${userId}.${orderId}.${exp}`)) return null;
   if (Date.now() > Number(exp)) return null;
-  return userId;
+  return { userId, orderId: Number(orderId) || 0 };
 }
 
 const esc = s => String(s ?? "").replace(/[&<>"']/g,
@@ -358,17 +412,21 @@ function formPage(token, prev) {
 async function handleFormPage(env, request, url) {
   if (request.method === "GET") {
     const token = url.searchParams.get("t") || "";
-    const userId = await verifyToken(env, token);
-    if (!userId) return page("連結失效", `<h1>連結已失效</h1><p>請回 LINE 重新輸入「搶票」取得新的連結。</p>`);
-    const row = await env.DB.prepare("SELECT form FROM customers WHERE user_id = ?").bind(userId).first();
+    const t = await verifyToken(env, token);
+    if (!t) return page("連結失效", `<h1>連結已失效</h1><p>請回 LINE 重新輸入「搶票」取得新的連結。</p>`);
     let prev = {};
-    try { prev = row && row.form ? JSON.parse(row.form) : {}; } catch (_) {}
+    if (t.orderId > 0) {          // 修改：帶入那一筆；新增：空白表單
+      const row = await env.DB.prepare("SELECT form FROM orders WHERE id = ? AND user_id = ?")
+        .bind(t.orderId, t.userId).first();
+      prev = (row && safeParse(row.form)) || {};
+    }
     return formPage(token, prev);
   }
   if (request.method === "POST") {
     const data = await request.formData();
-    const userId = await verifyToken(env, data.get("t"));
-    if (!userId) return page("連結失效", `<h1>連結已失效</h1><p>請回 LINE 重新輸入「搶票」。</p>`);
+    const t = await verifyToken(env, data.get("t"));
+    if (!t) return page("連結失效", `<h1>連結已失效</h1><p>請回 LINE 重新輸入「搶票」。</p>`);
+    const userId = t.userId;
     const fields = {};
     for (const k of ["活動網址", "演唱會日期", "登入方式", "帳號", "密碼", "價位/位置", "張數",
                      "是否同意清票時以全場隨機", "代搶費", "會員碼", "備註"]) {
@@ -378,43 +436,48 @@ async function handleFormPage(env, request, url) {
       return page("網址不對", `<h1>活動網址要以 https:// 開頭</h1><p>請按上一頁修正後再送出。</p>`);
     }
     await clearPending(env, userId);
-    await saveForm(env, userId, fields);
+    await saveForm(env, userId, fields, t.orderId);
     await push(env, userId, doneText(platformName(fields["活動網址"])));
     return page("完成", `<h1>✅ 已收到</h1><p>詳細說明已傳到 LINE，請回 LINE 查看。<br>搶到票我們會第一時間通知你。</p>`);
   }
   return new Response("method not allowed", { status: 405 });
 }
 
-// 刪除訂單：先問一次確認，確認後清掉表單（保留姓名，對帳用）並通知你
+// 刪除訂單（data = del_ask:<訂單id> → 確認 → del_yes:<訂單id>）：只刪那一筆，客人姓名保留（對帳用）
 async function handlePostback(env, userId, replyToken, data) {
-  if (data === "del_ask") {
+  const [act, idStr] = (data || "").split(":");
+  const orderId = Number(idStr) || 0;
+  if (act === "del_ask") {
+    const row = await env.DB.prepare("SELECT form FROM orders WHERE id = ? AND user_id = ?")
+      .bind(orderId, userId).first();
+    if (!row) { await reply(env, replyToken, "找不到這筆訂單（可能已經刪除了）。"); return; }
     await replyRaw(env, replyToken, [{
       type: "template",
-      altText: "確定要刪除訂單嗎？",
+      altText: "確定要刪除這筆訂單嗎？",
       template: {
         type: "confirm",
-        text: "確定要刪除搶票訂單嗎？刪除後我們就不會幫您搶這場囉。",
+        text: `確定要刪除「${orderLabel(safeParse(row.form) || {})}」嗎？刪除後我們就不會幫您搶這場囉。`.slice(0, 240),
         actions: [
-          { type: "postback", label: "確定刪除", data: "del_yes" },
+          { type: "postback", label: "確定刪除", data: `del_yes:${orderId}` },
           { type: "postback", label: "不刪除", data: "del_no" },
         ],
       },
     }]);
-  } else if (data === "del_yes") {
-    const res = await env.DB.prepare(
-      "UPDATE customers SET form = NULL, concert = '' WHERE user_id = ? AND form IS NOT NULL"
-    ).bind(userId).run();
+  } else if (act === "del_yes") {
+    const row = await env.DB.prepare("SELECT form FROM orders WHERE id = ? AND user_id = ?")
+      .bind(orderId, userId).first();
+    if (!row) { await reply(env, replyToken, "這筆訂單已經不在了。"); return; }
+    await env.DB.prepare("DELETE FROM orders WHERE id = ? AND user_id = ?").bind(orderId, userId).run();
+    await syncCustomerForm(env, userId);
     await clearPending(env, userId);
-    if (res.meta.changes > 0) {
-      const row = await env.DB.prepare("SELECT name FROM customers WHERE user_id = ?").bind(userId).first();
-      await push(env, env.OWNER_LINE_USER_ID, `🗑 ${(row && row.name) || "客人"} 刪除了搶票訂單，若已開搶請停掉`);
-      await reply(env, replyToken, "已刪除您的搶票訂單。之後想搶再輸入「搶票」即可。");
-    } else {
-      await reply(env, replyToken, "目前沒有搶票訂單。");
-    }
-  } else if (data === "del_no") {
+    const c = await env.DB.prepare("SELECT name FROM customers WHERE user_id = ?").bind(userId).first();
+    await push(env, env.OWNER_LINE_USER_ID,
+      `🗑 ${(c && c.name) || "客人"} 刪除了搶票訂單：${orderLabel(safeParse(row.form) || {})}，若已開搶請停掉`);
+    await reply(env, replyToken, "已刪除這筆搶票訂單。之後想搶再輸入「搶票」即可。");
+  } else if (act === "del_no") {
     await reply(env, replyToken, "好的，訂單保留，不刪除。");
   }
+  // noop：「先不用」，不回
 }
 
 // 填完表單的回覆。「拓元帳號」那兩處依活動網址換成對應平台
@@ -500,6 +563,7 @@ async function handleCustomersApi(env, request, url) {
   const delMatch = url.pathname.match(/^\/api\/customers\/(.+)$/);
   if (delMatch && request.method === "DELETE") {
     const userId = decodeURIComponent(delMatch[1]);
+    await env.DB.prepare("DELETE FROM orders WHERE user_id = ?").bind(userId).run();
     const res = await env.DB.prepare("DELETE FROM customers WHERE user_id = ?")
       .bind(userId).run();
     if (res.meta.changes === 0) return new Response("not found", { status: 404 });
@@ -510,10 +574,13 @@ async function handleCustomersApi(env, request, url) {
     const { results } = await env.DB.prepare(
       "SELECT user_id, name, concert, form, profiles FROM customers ORDER BY name"
     ).all();
-    const parse = v => { try { return v ? JSON.parse(v) : null; } catch (_) { return null; } };
+    const { results: all } = await env.DB.prepare("SELECT id, user_id, form FROM orders ORDER BY id").all();
+    const byUser = {};
+    for (const o of all) (byUser[o.user_id] ||= []).push({ id: o.id, form: safeParse(o.form) || {} });
+    // form = 最新一筆（舊版 GUI 相容）；orders = 全部訂單
     return Response.json(results.map(r => ({
       user_id: r.user_id, name: r.name, concert: r.concert || "",
-      form: parse(r.form), profiles: parse(r.profiles) || {},
+      form: safeParse(r.form), orders: byUser[r.user_id] || [], profiles: safeParse(r.profiles) || {},
     })));
   }
 

@@ -1,20 +1,50 @@
-"""從 LineBotWorker（D1）取客人在 LINE 填的表單。自動登入用：帳密不存本機，現抓現用。"""
+"""從 LineBotWorker（D1）取客人在 LINE 填的表單。自動登入用：帳密不存本機，現抓現用。
+
+一位客人可以有多筆訂單（同時登記寬宏跟拓元，帳密各自不同），所以這裡回「訂單表單的清單」，
+再由 pick() 依平台（和活動）挑出對應那筆。
+"""
+import re
+
 import requests
 
 import config
 
+_PLATFORM_URL = {
+    "tixcraft": r"tixcraft\.com",
+    "kham": r"kham\.com\.tw",
+    "ticketplus": r"ticketplus\.com\.tw",
+    "kktix": r"kktix\.(com|cc)",
+    "ibon": r"ibon\.com\.tw",
+}
+_PLATFORM_HOW = {"tixcraft": "拓元", "kham": "寬宏", "ticketplus": "遠大", "kktix": "kktix", "ibon": "ibon"}
 
-def fetch(user_id: str) -> dict | None:
-    """回表單 dict（帳號 / 密碼 / 登入方式 …）；沒選客人 / 沒表單回 None。連不上讓錯誤浮出來。"""
+
+def fetch(user_id: str) -> list[dict]:
+    """這位客人所有訂單的表單（沒選客人 / 沒訂單回 []）。連不上讓錯誤浮出來。"""
     if not user_id or not config.LINE_WORKER_URL:
-        return None
+        return []
     res = requests.get(f"{config.LINE_WORKER_URL}/api/customers",
                        headers={"X-Admin-Key": config.LINE_WORKER_ADMIN_KEY}, timeout=8)
     res.raise_for_status()
     for c in res.json():
         if c.get("user_id") == user_id:
-            return c.get("form") or None
-    return None
+            orders = [o.get("form") or {} for o in (c.get("orders") or [])]
+            return orders or ([c["form"]] if c.get("form") else [])
+    return []
+
+
+def _is_platform(form: dict, platform: str) -> bool:
+    if re.search(_PLATFORM_URL[platform], form.get("活動網址") or "", re.I):
+        return True
+    return _PLATFORM_HOW[platform].lower() in (form.get("登入方式") or "").lower()
+
+
+def pick(forms: list[dict], platform: str, slug: str = "") -> dict | None:
+    """挑出該平台、有帳密的那筆訂單；同平台有多筆時，活動網址含 slug 的優先。"""
+    mine = [f for f in forms if _is_platform(f, platform) and login_pair(f)]
+    if slug:
+        mine.sort(key=lambda f: slug not in (f.get("活動網址") or ""))
+    return mine[0] if mine else None
 
 
 def login_pair(form: dict | None) -> tuple[str, str] | None:

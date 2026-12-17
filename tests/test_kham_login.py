@@ -1,6 +1,7 @@
 """寬宏客人帳密 + 自動登入的重試判斷（不連網）。"""
 import asyncio
 
+import customer_form
 from kham_api import browser_session, credentials
 
 
@@ -77,12 +78,20 @@ def test_from_customer(monkeypatch):
         def raise_for_status(s): pass
         def json(s): return s.data
 
-    data = [{"user_id": "U1", "form": {"帳號": " A1 ", "密碼": "pw"}},
-            {"user_id": "U2", "form": {"帳號": "B"}}, {"user_id": "U3", "form": None}]
+    kham = lambda pid, acc: {"活動網址": f"https://kham.com.tw/application/UTK02/UTK0201_.aspx?PRODUCT_ID={pid}",
+                             "帳號": acc, "密碼": "pw"}
+    tix = {"活動網址": "https://tixcraft.com/activity/detail/26_a", "帳號": "fb1", "密碼": "q"}
+    data = [{"user_id": "U1", "orders": [{"id": 1, "form": tix}, {"id": 2, "form": kham("PA", "A1")},
+                                          {"id": 3, "form": kham("PB", "B1")}], "form": kham("PB", "B1")},
+            {"user_id": "U2", "form": {"帳號": "B"}}, {"user_id": "U3", "form": None},
+            {"user_id": "U4", "form": kham("PC", " C1 ")}]       # 舊資料：只有 form 沒有 orders
     monkeypatch.setattr(config, "LINE_WORKER_URL", "https://w")
-    monkeypatch.setattr(credentials.requests, "get", lambda *a, **k: R(data))
-    assert credentials.from_customer("U1") == ("A1", "pw")
-    assert credentials.from_customer("U2") is None   # 沒密碼
+    monkeypatch.setattr(customer_form.requests, "get", lambda *a, **k: R(data))
+    assert credentials.from_customer("U1") == ("A1", "pw")            # 挑寬宏那筆，不是拓元
+    assert credentials.from_customer("U1", "PB") == ("B1", "pw")      # 多場寬宏：PRODUCT_ID 對得上的優先
+    assert credentials.from_customer("U2") is None
     assert credentials.from_customer("U3") is None
+    assert credentials.from_customer("U4") == ("C1", "pw")
     assert credentials.from_customer("") is None
     assert credentials.from_customer("nope") is None
+    assert customer_form.pick(customer_form.fetch("U1"), "tixcraft") == tix

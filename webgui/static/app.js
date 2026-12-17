@@ -232,8 +232,10 @@ function renderCard(item) {
   fillCustomerSelect(_custSel, cfg.LINE_USER_ID);
   _custSel.addEventListener("change", () => {
     const c = CUSTOMERS.find(x => x.user_id === _custSel.value);
-    if (c && c.form && confirm(`用「${c.name}」在 LINE 填的資料帶入這張卡？\n（會覆蓋平台、活動、張數、關鍵字、日期、會員碼、清票模式）`)) {
-      applyCustomerForm(card, c.form);
+    // 多筆訂單的客人請用「貼表單」挑哪一筆；這裡只在他只有一筆時直接帶入
+    const os = c ? ordersOf(c) : [];
+    if (os.length === 1 && confirm(`用「${c.name}」在 LINE 填的資料帶入這張卡？\n（會覆蓋平台、活動、張數、關鍵字、日期、會員碼、清票模式）`)) {
+      applyCustomerForm(card, os[0].form);
     }
     scheduleSave(card);
   });
@@ -557,20 +559,25 @@ $("#btn-cust-add").addEventListener("click", async () => {
 
 refresh();
 
-// ---------- 貼表單：從 D1 客人挑一位帶入 ----------
+// 客人的訂單清單：新版 Worker 有 orders；舊資料只有 form 就當一筆
+function ordersOf(c) {
+  return c.orders && c.orders.length ? c.orders : (c.form ? [{ id: 0, form: c.form }] : []);
+}
+
+// ---------- 貼表單：從 D1 客人挑一筆訂單帶入 ----------
 let _pasteCard = null;
 function renderPasteList() {
   const box = $("#paste-list");
   const q = $("#paste-search").value.trim().toLowerCase();
-  const list = CUSTOMERS.filter(c => c.form &&
-    (!q || `${c.name} ${c.concert}`.toLowerCase().includes(q)));
+  const list = CUSTOMERS.flatMap(c => ordersOf(c).map(o => ({ c, f: o.form })))
+    .filter(({ c, f }) => !q ||
+      `${c.name} ${f["活動網址"] || ""} ${f["演唱會日期"] || ""}`.toLowerCase().includes(q));
   box.innerHTML = "";
   if (!list.length) {
     box.innerHTML = '<div class="customer-empty">沒有可帶入的客人（要用 LINE 表單登記過的才有資料）</div>';
     return;
   }
-  for (const c of list) {
-    const f = c.form;
+  for (const { c, f } of list) {
     const row = document.createElement("div");
     row.className = "customer-row";
     row.style.cursor = "pointer";

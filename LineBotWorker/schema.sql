@@ -26,3 +26,16 @@ CREATE TABLE IF NOT EXISTS screenshots (
   data       BLOB NOT NULL,
   created_at INTEGER NOT NULL
 );
+
+-- 一位客人可以有多筆搶票訂單（同時登記寬宏跟拓元）。customers.form 永遠 = 最新一筆（舊版相容）。
+-- 舊資料搬移（部署新版時跑一次，重跑安全）：
+--   INSERT INTO orders (user_id, form, created_at)
+--     SELECT user_id, form, strftime('%s','now') * 1000 FROM customers
+--     WHERE form IS NOT NULL AND NOT EXISTS (SELECT 1 FROM orders o WHERE o.user_id = customers.user_id);
+CREATE TABLE IF NOT EXISTS orders (
+  id         INTEGER PRIMARY KEY AUTOINCREMENT,
+  user_id    TEXT NOT NULL,
+  form       TEXT NOT NULL,
+  created_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_orders_user ON orders (user_id);

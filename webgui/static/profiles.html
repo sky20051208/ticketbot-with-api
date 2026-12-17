@@ -141,7 +141,10 @@ function kvRow(k, v) {
 
 function renderCards(customers) {
   const box = $("#cards"); box.innerHTML = "";
-  const withForm = customers.filter(c => c.form);
+  // 一位客人可有多筆訂單（寬宏、拓元帳密各自不同）→ 每筆一張卡
+  const withForm = customers.flatMap(c =>
+    ((c.orders && c.orders.length) ? c.orders : (c.form ? [{ form: c.form }] : []))
+      .map(o => ({ ...c, form: o.form, concert: [o.form["演唱會日期"], o.form["活動網址"]].filter(Boolean).join(" ") })));
   if (!withForm.length) {
     box.innerHTML = '<span class="hint">還沒有客人用 LINE 表單登記（舊登記的客人沒有帳密資料）</span>';
     return;

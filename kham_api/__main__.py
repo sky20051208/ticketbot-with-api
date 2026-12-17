@@ -289,7 +289,7 @@ async def main_async():
               "沒選 profile 會開臨時瀏覽器，請在視窗裡登入")
     udd = config.CHROME_USER_DATA_DIR
 
-    login = await asyncio.to_thread(credentials.from_customer, config.LINE_USER_ID)
+    login = await asyncio.to_thread(credentials.from_customer, config.LINE_USER_ID, product_id)
     print(f"[LOGIN] 客人表單帳密: {'有' if login else '沒有（手動登入）'}")
     browser, tab, ok = await open_and_login(udd, proxy_url=config.CURRENT_PROXY, login=login)
     if not ok:

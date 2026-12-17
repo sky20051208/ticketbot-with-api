@@ -223,7 +223,7 @@ def main():
     fb_login_args = None
     if args.platform == "tixcraft" and args.user_id and not args.url:
         import customer_form
-        form = customer_form.fetch(args.user_id)
+        form = customer_form.pick(customer_form.fetch(args.user_id), "tixcraft")   # 客人的拓元那筆訂單
         pair = customer_form.login_pair(form)
         if customer_form.is_fb(form) and pair:
             with socket.socket() as sk:
