@@ -65,7 +65,7 @@ async def _fetch_page(tab, url: str, log: bool = False) -> tuple[str, str]:
 
 
 RELOGIN_COOLDOWN = 60.0    # 兩次自動重登至少隔多久
-RELOGIN_MAX_FAILS = 3      # 連續失敗幾次就放棄（密碼被改 / 帳號被鎖時別一直試）
+RELOGIN_MAX_FAILS = 1      # 掉線重登只試一輪（一輪最多 2 次驗證碼），失敗就請人手動，避免鎖客人的帳號
 
 
 async def _relogin(tab, state: dict) -> bool:

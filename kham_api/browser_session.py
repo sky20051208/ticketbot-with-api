@@ -62,7 +62,7 @@ _CAPTCHA_JS = (
     "const c=document.createElement('canvas');c.width=i.naturalWidth;c.height=i.naturalHeight;"
     "c.getContext('2d').drawImage(i,0,0);return c.toDataURL('image/png');})()"
 )
-_MAX_CAPTCHA_TRIES = 5
+_MAX_CAPTCHA_TRIES = 2   # 寬宏連續登入失敗會鎖帳號（客人的真帳號），寧可少試、退回手動
 
 
 async def _login_attempt(tab, account: str, password: str, dialogs: list) -> tuple[bool, str]:
