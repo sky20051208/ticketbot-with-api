@@ -180,6 +180,10 @@ async function handleEvent(env, ev) {
     await reply(env, replyToken, MENU_TEXT);
     return;
   }
+  if (etype === "postback") {
+    await handlePostback(env, userId, replyToken, ev.postback && ev.postback.data);
+    return;
+  }
   if (etype !== "message") return;
 
   // 沒有真人專員模式了：bot 只處理「搶票 → 填表」，其餘訊息（客人說要搶哪場、問問題、
@@ -208,27 +212,27 @@ async function handleEvent(env, ev) {
     return;
   }
 
-  if (text === "文字表單") {
-    await setPending(env, userId, "form", null);
-    await reply(env, replyToken, [FORM_TEXT, FORM_TEMPLATE]);
-    return;
-  }
-
   if (matchesAny(text, TICKET_KEYWORDS)) {
     await setPending(env, userId, "form", null);
     if (env.PUBLIC_URL) {
       // 網頁表單：按鈕開啟，欄位有說明跟下拉，不用客人複製貼上
       const link = `${env.PUBLIC_URL}/form?t=${await signToken(env, userId)}`;
+      // 填過的客人（資料庫已有表單）：按鈕改成「修改資料」，開同一頁、帶入上次內容
+      const prev = await env.DB.prepare("SELECT form FROM customers WHERE user_id = ?")
+        .bind(userId).first();
+      const filled = !!(prev && prev.form);
       await replyRaw(env, replyToken, [{
         type: "template",
-        altText: "請點開連結填寫搶票資料",
+        altText: filled ? "搶票訂單：修改或刪除" : "請點開連結填寫搶票資料",
         template: {
           type: "buttons",
-          text: "請點下方按鈕填寫搶票資料（約 1 分鐘），每一欄都有說明。填完會自動通知我們。",
-          actions: [
-            { type: "uri", label: "填寫搶票資料", uri: link },
-            { type: "message", label: "改用文字填寫", text: "文字表單" },
-          ],
+          text: filled
+            ? "您已填過搶票資料。要更改請按「修改訂單」（會帶入上次的內容）；不搶了請按「刪除訂單」。"
+            : "請點下方按鈕填寫搶票資料（約 1 分鐘），每一欄都有說明。填完會自動通知我們。",
+          actions: filled
+            ? [{ type: "uri", label: "修改訂單", uri: link },
+               { type: "postback", label: "刪除訂單", data: "del_ask" }]
+            : [{ type: "uri", label: "填寫搶票資料", uri: link }],
         },
       }]);
       return;
@@ -377,6 +381,38 @@ async function handleFormPage(env, request, url) {
     return page("完成", `<h1>✅ 已收到</h1><p>詳細說明已傳到 LINE，請回 LINE 查看。<br>搶到票我們會第一時間通知你。</p>`);
   }
   return new Response("method not allowed", { status: 405 });
+}
+
+// 刪除訂單：先問一次確認，確認後清掉表單（保留姓名，對帳用）並通知你
+async function handlePostback(env, userId, replyToken, data) {
+  if (data === "del_ask") {
+    await replyRaw(env, replyToken, [{
+      type: "template",
+      altText: "確定要刪除訂單嗎？",
+      template: {
+        type: "confirm",
+        text: "確定要刪除搶票訂單嗎？刪除後我們就不會幫您搶這場囉。",
+        actions: [
+          { type: "postback", label: "確定刪除", data: "del_yes" },
+          { type: "postback", label: "不刪除", data: "del_no" },
+        ],
+      },
+    }]);
+  } else if (data === "del_yes") {
+    const res = await env.DB.prepare(
+      "UPDATE customers SET form = NULL, concert = '' WHERE user_id = ? AND form IS NOT NULL"
+    ).bind(userId).run();
+    await clearPending(env, userId);
+    if (res.meta.changes > 0) {
+      const row = await env.DB.prepare("SELECT name FROM customers WHERE user_id = ?").bind(userId).first();
+      await push(env, env.OWNER_LINE_USER_ID, `🗑 ${(row && row.name) || "客人"} 刪除了搶票訂單，若已開搶請停掉`);
+      await reply(env, replyToken, "已刪除您的搶票訂單。之後想搶再輸入「搶票」即可。");
+    } else {
+      await reply(env, replyToken, "目前沒有搶票訂單。");
+    }
+  } else if (data === "del_no") {
+    await reply(env, replyToken, "好的，訂單保留，不刪除。");
+  }
 }
 
 // 填完表單的回覆。「拓元帳號」那兩處依活動網址換成對應平台
