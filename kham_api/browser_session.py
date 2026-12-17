@@ -21,7 +21,7 @@ from nodriver import cdp
 
 import browser_login as _tx  # 借用 setup_proxy_bridge（domain 無關）
 import config
-from kham_api import BASE, parsing, captcha, credentials
+from kham_api import BASE, parsing, captcha
 
 LOGIN_URL = f"{BASE}/application/utk13/utk1306_.aspx"
 
@@ -122,18 +122,18 @@ async def auto_login(tab, account: str, password: str) -> bool:
         tab.handlers[cdp.page.JavascriptDialogOpening].remove(_on_dialog)
 
 
-async def open_and_login(user_data_dir: str, proxy_url: str = "", timeout: int = 600):
-    """開 nodriver（用 profile）→ 有存帳密就自動登入，否則等使用者手動登入。回 (browser, tab, ok)。"""
+async def open_and_login(user_data_dir: str, proxy_url: str = "", timeout: int = 600,
+                         login: tuple[str, str] | None = None):
+    """開 nodriver → 有帳密（客人表單抓的）就自動登入，否則等使用者手動登入。回 (browser, tab, ok)。"""
     browser = await uc.start(headless=False, user_data_dir=user_data_dir or None,
                              browser_args=_browser_args(proxy_url))
     print(f"[LOGIN] nodriver Chrome 已開: {user_data_dir or '(臨時 profile)'}")
     tab = await browser.get(LOGIN_URL)
-    saved = credentials.load(user_data_dir)
-    if saved and await auto_login(tab, *saved):
+    if login and await auto_login(tab, *login):
         print("[LOGIN] 自動登入完成")
         return browser, tab, True
-    if not saved:
-        print("[LOGIN] 這個 profile 沒存帳密（webgui「建立 Profile」分頁可以填）")
+    if not login:
+        print("[LOGIN] 沒有客人帳密（卡片要選「客人」，且客人表單有填帳號密碼）")
     print(f"[LOGIN] 請在視窗完成登入（帳號=身分證字號 + 密碼 + 驗證碼，最多 {timeout}s）...")
 
     deadline = time.monotonic() + timeout
@@ -157,13 +157,10 @@ async def open_and_login(user_data_dir: str, proxy_url: str = "", timeout: int =
     return browser, tab, False
 
 
-async def relogin(tab, user_data_dir: str) -> bool:
-    """跑到一半 session 掉了：用存好的帳密重登。沒存帳密 / 登入失敗回 False。
+async def relogin(tab, login: tuple[str, str] | None) -> bool:
+    """跑到一半 session 掉了：用客人的帳密重登。沒帳密 / 登入失敗回 False。
     登入後分頁停在登入頁（kham 網域），呼叫端自己導回要用的頁面。"""
-    saved = credentials.load(user_data_dir) if user_data_dir else None
-    if not saved:
-        return False
-    return await auto_login(tab, *saved)
+    return bool(login) and await auto_login(tab, *login)
 
 
 def utk02_url(url: str) -> str:

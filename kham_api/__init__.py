@@ -8,7 +8,7 @@ GUI 平台選 KHAM；ACTIVITY SLUG 填 PRODUCT_ID 或整串活動網址。只支
 cookie DB 確認）：登入靠 `ASP.NET_SessionId`，那是 session cookie、關掉瀏覽器就沒了，
 硬碟裡只留下 `/_702_01`、`/_705` 那幾顆 —— 但**未登入**的請求也拿得到同名 cookie，
 所以它們不是登入憑證。跟拓元 / 遠大靠 profile 撐著的做法不一樣，別誤以為登一次就長久有效。
-所以帳密用 DPAPI 加密存在 profile 資料夾（credentials.py），啟動時自動填表登入
+所以帳密不存本機，啟動時從客人 LINE 表單抓（credentials.from_customer，卡片要選「客人」），自動填表登入
 （browser_session.auto_login，只有驗證碼錯才重試）；沒存或失敗就退回手動登入。
 
 流程（非實名制，自行選位）：

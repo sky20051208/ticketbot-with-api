@@ -1,51 +1,24 @@
-"""寬宏帳密存在本機 profile 資料夾，用 Windows DPAPI 加密（只有同一個 Windows 使用者解得開）。
+"""寬宏帳密：從客人在 LINE 填的表單抓（LineBotWorker 的 D1），不存在本機。
 
-寬宏的登入態是 session cookie、profile 存不住，所以存帳密讓 bot 每次啟動自己登入。
-檔案在 chrome_profiles/ 底下（gitignore、不進朋友版），刪 profile 就一起刪掉。
+寬宏的登入態是 session cookie、profile 存不住，bot 每次啟動要自己登入。帳密不落地：
+GUI 卡片選了「客人」（config.LINE_USER_ID），啟動時打 Worker `/api/customers` 取表單的
+「帳號」「密碼」。沒選客人 / 沒填 / 連不上就回 None，退回手動登入。
 """
-import os
-import sys
-import json
-import ctypes
-from ctypes import wintypes
+import requests
 
-FILENAME = "kham_login.bin"
+import config
 
 
-class _Blob(ctypes.Structure):
-    _fields_ = [("cbData", wintypes.DWORD), ("pbData", ctypes.POINTER(ctypes.c_char))]
-
-
-def _dpapi(func_name: str, data: bytes) -> bytes:
-    if sys.platform != "win32":
-        raise RuntimeError("寬宏帳密加密只支援 Windows（DPAPI），這台請手動登入")
-    buf = ctypes.create_string_buffer(data, len(data))
-    src = _Blob(len(data), ctypes.cast(buf, ctypes.POINTER(ctypes.c_char)))
-    out = _Blob()
-    func = getattr(ctypes.windll.crypt32, func_name)
-    if not func(ctypes.byref(src), None, None, None, None, 0, ctypes.byref(out)):
-        raise ctypes.WinError()
-    try:
-        return ctypes.string_at(out.pbData, out.cbData)
-    finally:
-        ctypes.windll.kernel32.LocalFree(out.pbData)
-
-
-def save(profile_dir: str, account: str, password: str) -> None:
-    os.makedirs(profile_dir, exist_ok=True)
-    raw = json.dumps({"account": account, "password": password}).encode("utf-8")
-    with open(os.path.join(profile_dir, FILENAME), "wb") as f:
-        f.write(_dpapi("CryptProtectData", raw))
-
-
-def exists(profile_dir: str) -> bool:
-    return os.path.isfile(os.path.join(profile_dir, FILENAME))
-
-
-def load(profile_dir: str) -> tuple[str, str] | None:
-    """回 (帳號, 密碼)；沒存過回 None。解不開（換了電腦 / 使用者）讓錯誤浮出來。"""
-    if not profile_dir or not exists(profile_dir):
+def from_customer(user_id: str) -> tuple[str, str] | None:
+    """回 (帳號, 密碼)；沒有可用的回 None。"""
+    if not user_id or not config.LINE_WORKER_URL:
         return None
-    with open(os.path.join(profile_dir, FILENAME), "rb") as f:
-        data = json.loads(_dpapi("CryptUnprotectData", f.read()))
-    return data["account"], data["password"]
+    res = requests.get(f"{config.LINE_WORKER_URL}/api/customers",
+                       headers={"X-Admin-Key": config.LINE_WORKER_ADMIN_KEY}, timeout=8)
+    res.raise_for_status()
+    for c in res.json():
+        if c.get("user_id") == user_id:
+            form = c.get("form") or {}
+            account, password = (form.get("帳號") or "").strip(), form.get("密碼") or ""
+            return (account, password) if account and password else None
+    return None

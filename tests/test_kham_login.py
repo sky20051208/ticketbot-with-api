@@ -1,20 +1,7 @@
-"""寬宏帳密存取 + 自動登入的重試判斷（不連網）。"""
+"""寬宏客人帳密 + 自動登入的重試判斷（不連網）。"""
 import asyncio
-import sys
-
-import pytest
 
 from kham_api import browser_session, credentials
-
-
-@pytest.mark.skipif(sys.platform != "win32", reason="DPAPI 只有 Windows")
-def test_credentials_roundtrip_is_encrypted(tmp_path):
-    d = str(tmp_path / "p")
-    assert credentials.load(d) is None
-    credentials.save(d, "A123456789", "pässw0rd!")
-    assert credentials.load(d) == ("A123456789", "pässw0rd!")
-    raw = (tmp_path / "p" / credentials.FILENAME).read_bytes()
-    assert b"A123456789" not in raw
 
 
 def _run(monkeypatch, outcomes):
@@ -55,7 +42,7 @@ def test_relogin_cooldown_and_giveup(monkeypatch):
 
     calls = []
 
-    async def fake_relogin(tab, udd):
+    async def fake_relogin(tab, login):
         calls.append(1)
         return False
 
@@ -73,10 +60,29 @@ def test_relogin_cooldown_and_giveup(monkeypatch):
     assert asyncio.run(km._relogin(None, state)) is False   # 已放棄
     assert len(calls) == 1
 
-    async def ok(tab, udd):
+    async def ok(tab, login):
         return True
 
     monkeypatch.setattr(km, "relogin", ok)
     state = {"date_url": "x", "relogin_fails": 2, "login_warned": True}
     assert asyncio.run(km._relogin(None, state)) is True
     assert state["relogin_fails"] == 0 and state["login_warned"] is False
+
+
+def test_from_customer(monkeypatch):
+    import config
+
+    class R:
+        def __init__(s, data): s.data = data
+        def raise_for_status(s): pass
+        def json(s): return s.data
+
+    data = [{"user_id": "U1", "form": {"帳號": " A1 ", "密碼": "pw"}},
+            {"user_id": "U2", "form": {"帳號": "B"}}, {"user_id": "U3", "form": None}]
+    monkeypatch.setattr(config, "LINE_WORKER_URL", "https://w")
+    monkeypatch.setattr(credentials.requests, "get", lambda *a, **k: R(data))
+    assert credentials.from_customer("U1") == ("A1", "pw")
+    assert credentials.from_customer("U2") is None   # 沒密碼
+    assert credentials.from_customer("U3") is None
+    assert credentials.from_customer("") is None
+    assert credentials.from_customer("nope") is None

@@ -25,7 +25,6 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from kham_api import credentials as kham_credentials
 import config  # LINE_WORKER_URL / LINE_WORKER_ADMIN_KEY（客人資料存 Cloudflare D1，這裡只是 proxy）
 
 PROJECT_DIR = Path(__file__).resolve().parent.parent
@@ -316,22 +315,6 @@ async def profile_create(req: ProfileCreateReq):
     return {"ok": True, "key": key}
 
 
-class ProfileLoginReq(BaseModel):
-    name: str
-    account: str
-    password: str
-
-
-@app.post("/api/profile_login")
-async def profile_login(req: ProfileLoginReq):
-    """寬宏帳密加密存進 profile（寬宏的登入態存不住，bot 啟動時用它自動登入）。"""
-    name = _safe_profile_name(req.name)
-    if not name or not req.account.strip() or not req.password:
-        raise HTTPException(400, "名字、帳號、密碼都要填")
-    kham_credentials.save(str(CHROME_PROFILES_DIR / "kham" / name), req.account.strip(), req.password)
-    return {"ok": True}
-
-
 @app.get("/api/profile_jobs")
 async def profile_jobs():
     items = sorted(_profile_jobs.items(), key=lambda kv: -kv[1]["started"])
@@ -380,7 +363,6 @@ async def profile_list():
                 "mtime": p.stat().st_mtime,
                 "users": _profile_users(plat, n),
                 "logging_in": bool(job and job["status"] == "登入中"),
-                "has_login": plat == "kham" and kham_credentials.exists(str(p)),
             })
     return out
 

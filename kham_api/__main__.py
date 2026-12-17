@@ -20,6 +20,7 @@ from timeWatcher import TimeWatcher
 from LineBot import line_push
 
 from kham_api import parsing, captcha
+from kham_api import credentials
 from kham_api.browser_session import open_and_login, goto, page_fetch, relogin
 from kham_api import reserve as kham_reserve
 
@@ -76,7 +77,7 @@ async def _relogin(tab, state: dict) -> bool:
         return False
     state["relogin_at"] = time.monotonic()
     print("[LOGIN] 登入掉了，用存好的帳密自動重登...")
-    if await relogin(tab, config.CHROME_USER_DATA_DIR):
+    if await relogin(tab, state.get("login")):
         state["relogin_fails"] = 0
         state["login_warned"] = False
         await goto(tab, state["date_url"])
@@ -88,10 +89,10 @@ async def _relogin(tab, state: dict) -> bool:
     return False
 
 
-async def _keepalive(tab, url: str, interval: float = 30.0):
+async def _keepalive(tab, url: str, interval: float = 30.0, login=None):
     """倒數期間背景跑：定期打活動頁，保住 ASP.NET session 跟 Chrome 到 Google 邊緣的連線，
     順便檢查登入有沒有掉（掉了要到 T-0 送單才會發現，那時已經來不及）。T-0 被 cancel。"""
-    state = {"date_url": url}
+    state = {"date_url": url, "login": login}
     warned = False
     try:
         while True:
@@ -134,7 +135,8 @@ LIST_REFRESH = 60.0        # 場次清單多久重抓一次
 FULL_SPEED_WINDOW = 60.0   # 開跑後這段時間一律全速（沒有 T-0 也可能是人工掐點開跑）
 
 
-async def _grab(tab, date_url: str, amount: int, perfs: list[dict] | None = None) -> dict:
+async def _grab(tab, date_url: str, amount: int, perfs: list[dict] | None = None,
+                login: tuple[str, str] | None = None) -> dict:
     """全程頁內 fetch：列場次 → 依序輪詢 → 送單，沒搶到就無限清票等回流。
     回 {cart, seat_url, perf}；cart 為 None 代表停下來了（致命錯誤），seat_url 有值就開給人接手。
 
@@ -143,7 +145,7 @@ async def _grab(tab, date_url: str, amount: int, perfs: list[dict] | None = None
     started = time.monotonic()
     listed = time.monotonic()
     wait_perf, wait_area = _Throttle(), _Throttle()
-    state = {"accept_split": False, "date_url": date_url}   # 電腦配位：先只要連號，沒拿到下一輪才接受不連位，兩者交替
+    state = {"accept_split": False, "date_url": date_url, "login": login}   # 電腦配位：先只要連號，沒拿到下一輪才接受不連位，兩者交替
     clearing_announced = login_warned = False
 
     def _idle_wait() -> float:
@@ -287,7 +289,9 @@ async def main_async():
               "沒選 profile 會開臨時瀏覽器，請在視窗裡登入")
     udd = config.CHROME_USER_DATA_DIR
 
-    browser, tab, ok = await open_and_login(udd, proxy_url=config.CURRENT_PROXY)
+    login = await asyncio.to_thread(credentials.from_customer, config.LINE_USER_ID)
+    print(f"[LOGIN] 客人表單帳密: {'有' if login else '沒有（手動登入）'}")
+    browser, tab, ok = await open_and_login(udd, proxy_url=config.CURRENT_PROXY, login=login)
     if not ok:
         print("[ERROR] 登入未完成或超時")
         return
@@ -315,7 +319,7 @@ async def main_async():
     if config.ENABLE_TIME_WATCHER:
         watcher = TimeWatcher(config.TARGET_START_TIME, config.TIME_WATCH_URL, lead_seconds=0.3)
         print(f"[TIMER] 目標時間: {config.TARGET_START_TIME}")
-        keepalive = asyncio.create_task(_keepalive(tab, date_url))
+        keepalive = asyncio.create_task(_keepalive(tab, date_url, login=login))
         try:
             await watcher.wait_for_open_async()
         finally:
@@ -328,7 +332,7 @@ async def main_async():
         print("[TIMER] 定時啟動已關閉，直接開搶")
 
     amount = int(config.TICKET_AMOUNT or 1)
-    result = await _grab(tab, date_url, amount, perfs=perfs)
+    result = await _grab(tab, date_url, amount, perfs=perfs, login=login)
     cart, seat_url, perf = result["cart"], result["seat_url"], result["perf"]
     if cart:
         print(f"[SUCCESS] 🎉 已加入購物車！導航去結帳: {cart}")

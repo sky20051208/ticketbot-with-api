@@ -128,32 +128,6 @@ async function create(name, platform, fixed_ip, user_id = "") {
   } catch (e) { alert("建立失敗：" + e.message); }
 }
 
-async function saveLogin(name, account, password) {
-  try {
-    await api("POST", "/api/profile_login", { name, account, password });
-    toast(`已存寬宏帳密：${name}`);
-    await load(false);
-  } catch (e) { alert("存帳密失敗：" + e.message); }
-}
-
-// 輸入框展開期間不重畫清單，不然 30 秒自動更新會把打到一半的字清掉
-function loginForm(name) {
-  const box = document.createElement("div"); box.className = "prow login-form";
-  box.innerHTML = `<input class="fld" placeholder="身分證字號" autocomplete="off" style="width:160px">
-    <input class="fld" type="password" placeholder="密碼" autocomplete="new-password" style="width:160px">`;
-  const [acc, pwd] = box.querySelectorAll("input");
-  const ok = document.createElement("button"); ok.className = "btn btn-green"; ok.textContent = "儲存";
-  ok.onclick = () => {
-    if (!acc.value.trim() || !pwd.value) return alert("帳號密碼都要填");
-    const a = acc.value.trim(), p = pwd.value;
-    box.remove();
-    saveLogin(name, a, p);
-  };
-  const no = document.createElement("button"); no.className = "btn"; no.textContent = "取消";
-  no.onclick = () => box.remove();
-  box.append(ok, no);
-  return box;
-}
 
 function kvRow(k, v) {
   const row = document.createElement("div"); row.className = "kv";
@@ -204,8 +178,6 @@ function renderCards(customers) {
       const mark = (c.profiles || {})[sel.value];
       if (mark && !confirm(`${mark.by} 已經建立過這位客人的 ${PLAT_LABEL[sel.value]} 登入了，\n兩邊同時登入可能被鎖帳號，確定還要開？`)) return;
       create(nameIn.value.trim(), sel.value, false, c.user_id);
-      // 寬宏登入態存不住：把表單的帳密一起存進 profile，bot 啟動時自動登入
-      if (sel.value === "kham" && f["帳號"] && f["密碼"]) saveLogin(nameIn.value.trim(), f["帳號"], f["密碼"]);
     };
     foot.append(nameIn, sel, badge, go);
     card.appendChild(foot);
@@ -276,15 +248,6 @@ async function renderProfileList() {
         } catch (e) { alert("刪除失敗：" + e.message); }
         await load(false);
       };
-      if (plat === "kham") {
-        const key = document.createElement("button"); key.className = "btn";
-        key.textContent = p.has_login ? "帳密（已存）" : "填帳密";
-        key.onclick = () => {
-          if (row.nextSibling?.classList?.contains("login-form")) return;
-          row.after(loginForm(p.name));
-        };
-        row.appendChild(key);
-      }
       row.appendChild(del);
       box.appendChild(row);
     }
