@@ -219,21 +219,28 @@ def main():
             proxy_applied = True
             _show_exit_ip(proxy_url)
 
-    # 拓元 + 客人是 FB 登入：多開 debug port 讓 fb_login 接管填帳密（帳密現抓、不落地）
-    fb_login_args = None
-    if args.platform == "tixcraft" and args.user_id and not args.url:
+    # 有選客人：多開 debug port，建完視窗後自動填他表單上的帳密（帳密現抓、不落地）
+    #   拓元 + FB：fb_login 填 FB 帳密，停在批准畫面
+    #   寬宏：登入一次確認帳密有效（寬宏登入態存不住，profile 只是表面一樣，目的是驗證帳密）
+    auto = None
+    if args.user_id and not args.url and args.platform in ("tixcraft", "kham", "ticketplus"):
         import customer_form
-        form = customer_form.pick(customer_form.fetch(args.user_id), "tixcraft")   # 客人的拓元那筆訂單
+        form = customer_form.pick(customer_form.fetch(args.user_id), args.platform)
         pair = customer_form.login_pair(form)
-        if customer_form.is_fb(form) and pair:
+        if args.platform in ("kham", "ticketplus") and pair:
+            auto = (args.platform, pair)
+        elif args.platform == "tixcraft" and pair and customer_form.is_fb(form):
+            auto = ("fb", pair)
+        elif args.platform == "tixcraft":
+            print("[AUTO] 客人的拓元訂單不是 FB 登入或沒帳密 → 手動登入")
+        else:
+            print(f"[AUTO] 客人沒有{args.platform}的訂單帳密 → 手動登入")
+        if auto:
             with socket.socket() as sk:
                 sk.bind(("127.0.0.1", 0))
                 debug_port = sk.getsockname()[1]
             cmd.append(f"--remote-debugging-port={debug_port}")
-            fb_login_args = (debug_port, *pair)
-            print("[FB] 客人是 FB 登入且表單有帳密 → 稍後自動填寫")
-        else:
-            print("[FB] 客人表單不是 FB 登入或沒帳密 → 手動登入")
+            print(f"[AUTO] 客人有帳密 → 稍後自動{'填 FB 帳密' if auto[0] == 'fb' else '驗證帳密'}")
 
     # 有用 proxy 時先開首頁暖機，不直衝登入頁（見 PLATFORM_HOME 說明）；
     # 直連沒有「陌生 IP」問題，維持原本直接開登入頁的行為。
@@ -242,17 +249,29 @@ def main():
 
     # 用一般 Chrome 開（非 Selenium）→ Google 登入不會被擋
     proc = subprocess.Popen(cmd)
-    if fb_login_args:
-        import fb_login
-
-        def _auto_fb():
+    if auto:
+        def _auto():
             time.sleep(10 if proxy_applied else 4)   # 讓 Chrome 起來（用 proxy 時多等，不直衝登入頁）
+            account, password = auto[1]
             try:
-                print("[FB] " + fb_login.MESSAGES[fb_login.run(*fb_login_args, log=print)], flush=True)
+                if auto[0] == "fb":
+                    import fb_login
+                    print("[FB] " + fb_login.MESSAGES[fb_login.run(debug_port, account, password, log=print)],
+                          flush=True)
+                else:
+                    import asyncio
+                    if auto[0] == "kham":     # 寬宏登入態存不住，profile 只是表面一樣，目的是驗證帳密
+                        from kham_api.browser_session import verify_account
+                    else:
+                        from ticketplus_api.login_check import verify_account
+                    label = "寬宏" if auto[0] == "kham" else "遠大"
+                    ok, msg = asyncio.run(verify_account(debug_port, account, password))
+                    print(f"[VERIFY] ✅ {label}帳密正確，登入成功" if ok else
+                          f"[VERIFY] ❌ {label}登入失敗：{msg or '沒有訊息'}（不重試，避免鎖帳號，請跟客人確認帳密）",
+                          flush=True)
             except Exception as e:
-                print(f"[FB] 自動登入出錯（請手動登入）: {e!r}", flush=True)
-        threading.Thread(target=_auto_fb, daemon=True).start()
-
+                print(f"[AUTO] 自動登入出錯（請手動處理）: {e!r}", flush=True)
+        threading.Thread(target=_auto, daemon=True).start()
     print("=" * 56)
     if proxy_applied:
         print("  1. 視窗開的是首頁（用 proxy 時先暖機，降低卡 reCAPTCHA 機率）")

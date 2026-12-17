@@ -62,6 +62,13 @@ _CAPTCHA_JS = (
     "const c=document.createElement('canvas');c.width=i.naturalWidth;c.height=i.naturalHeight;"
     "c.getContext('2d').drawImage(i,0,0);return c.toDataURL('image/png');})()"
 )
+# 寬宏的錯誤訊息是 jQuery UI 對話框（.ui-dialog，不是原生 alert），例如
+# 「帳號密碼有錯誤」「驗證碼錯誤」「您的帳號已被鎖住」。抓可見那個的內文（去掉標題 / 按鈕）
+_MODAL_JS = (
+    "(()=>{for(const d of document.querySelectorAll('.ui-dialog')){"
+    "if(!d.getClientRects().length)continue;"
+    "const c=d.querySelector('.ui-dialog-content');return (c?c.innerText:d.innerText).trim();}return '';})()"
+)
 _MAX_CAPTCHA_TRIES = 2   # 寬宏連續登入失敗會鎖帳號（客人的真帳號），寧可少試、退回手動
 
 
@@ -92,13 +99,16 @@ async def _login_attempt(tab, account: str, password: str, dialogs: list) -> tup
         await asyncio.sleep(1.0)
         if await _logged_in(tab):
             return True, ""
+        modal = await read_js(tab, _MODAL_JS)
+        if isinstance(modal, str) and modal:
+            return False, modal
         if dialogs:
             break
     return False, dialogs[-1] if dialogs else ""
 
 
-async def auto_login(tab, account: str, password: str) -> bool:
-    """用存好的帳密登入。**只有驗證碼錯才重試**：密碼錯或看不懂的失敗反覆送，帳號可能被鎖。"""
+async def login_result(tab, account: str, password: str) -> tuple[bool, str]:
+    """用帳密登入，回 (成功, 失敗訊息)。**只有驗證碼錯才重試**：密碼錯或看不懂的失敗反覆送，帳號可能被鎖。"""
     captcha.warmup()
     dialogs: list[str] = []
 
@@ -107,19 +117,34 @@ async def auto_login(tab, account: str, password: str) -> bool:
         await tab.send(cdp.page.handle_java_script_dialog(accept=True))
 
     tab.add_handler(cdp.page.JavascriptDialogOpening, _on_dialog)
+    message = ""
     try:
         for attempt in range(1, _MAX_CAPTCHA_TRIES + 1):
             ok, message = await _login_attempt(tab, account, password, dialogs)
             if ok:
-                return True
+                return True, ""
             print(f"[LOGIN] 自動登入 #{attempt} 失敗: {message or '(沒有訊息)'}")
             if "驗證碼" not in message:
                 break
-        print("[LOGIN] 改為手動登入")
-        return False
+        return False, message
     finally:
         # 一定要拆掉，不然之後手動操作時的確認框（例如刪購物車）會被自動按掉
         tab.handlers[cdp.page.JavascriptDialogOpening].remove(_on_dialog)
+
+
+async def auto_login(tab, account: str, password: str) -> bool:
+    ok, _ = await login_result(tab, account, password)
+    if not ok:
+        print("[LOGIN] 改為手動登入")
+    return ok
+
+
+async def verify_account(port: int, account: str, password: str) -> tuple[bool, str]:
+    """建立 Profile 用：接管 127.0.0.1:port 那個一般 Chrome，登入一次確認帳密有效。
+    寬宏的登入態存不住，所以這裡的目的是「驗證帳密」，不是存登入。Chrome 留給人關。"""
+    browser = await uc.start(host="127.0.0.1", port=port)
+    tab = browser.main_tab or browser.tabs[0]
+    return await login_result(tab, account, password)
 
 
 async def open_and_login(user_data_dir: str, proxy_url: str = "", timeout: int = 600,
