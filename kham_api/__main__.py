@@ -20,6 +20,7 @@ from timeWatcher import TimeWatcher
 from LineBot import line_push
 
 from kham_api import parsing, captcha
+import customer_form
 from kham_api import credentials
 from kham_api.browser_session import open_and_login, goto, page_fetch, relogin
 from kham_api import reserve as kham_reserve
@@ -289,8 +290,15 @@ async def main_async():
               "沒選 profile 會開臨時瀏覽器，請在視窗裡登入")
     udd = config.CHROME_USER_DATA_DIR
 
-    login = await asyncio.to_thread(credentials.from_customer, config.LINE_USER_ID, product_id)
-    print(f"[LOGIN] 客人表單帳密: {'有' if login else '沒有（手動登入）'}")
+    # 要登入哪位客人：看選的 profile 屬於誰（建立 Profile 時記下的），不是卡片的 LINE 通知對象
+    owner = customer_form.read_owner(udd) if udd else ""
+    login = await asyncio.to_thread(credentials.from_customer, owner, product_id) if owner else None
+    if not udd:
+        print("[LOGIN] 沒選 profile → 手動登入")
+    elif not owner:
+        print("[LOGIN] 這個 profile 沒記錄屬於哪位客人（要從「建立 Profile」的客人卡片建）→ 手動登入")
+    else:
+        print(f"[LOGIN] profile 客人的寬宏帳密: {'有，自動登入' if login else '沒有（客人表單沒填寬宏帳密）→ 手動登入'}")
     browser, tab, ok = await open_and_login(udd, proxy_url=config.CURRENT_PROXY, login=login)
     if not ok:
         print("[ERROR] 登入未完成或超時")

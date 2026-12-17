@@ -219,6 +219,10 @@ def main():
             proxy_applied = True
             _show_exit_ip(proxy_url)
 
+    if args.user_id:
+        import customer_form
+        customer_form.write_owner(profile_dir, args.user_id)   # 這個 profile 屬於誰（搶票時據此抓帳密）
+
     # 有選客人：多開 debug port，建完視窗後自動填他表單上的帳密（帳密現抓、不落地）
     #   拓元 + FB：fb_login 填 FB 帳密，停在批准畫面
     #   寬宏：登入一次確認帳密有效（寬宏登入態存不住，profile 只是表面一樣，目的是驗證帳密）

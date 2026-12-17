@@ -95,3 +95,11 @@ def test_from_customer(monkeypatch):
     assert credentials.from_customer("") is None
     assert credentials.from_customer("nope") is None
     assert customer_form.pick(customer_form.fetch("U1"), "tixcraft") == tix
+
+
+def test_profile_owner_roundtrip(tmp_path):
+    d = str(tmp_path / "p")
+    assert customer_form.read_owner(d) == ""
+    customer_form.write_owner(d, "U123")
+    assert customer_form.read_owner(d) == "U123"
+    assert "pw" not in (tmp_path / "p" / customer_form.OWNER_FILE).read_text(encoding="utf-8")

@@ -3,6 +3,8 @@
 一位客人可以有多筆訂單（同時登記寬宏跟拓元，帳密各自不同），所以這裡回「訂單表單的清單」，
 再由 pick() 依平台（和活動）挑出對應那筆。
 """
+import json
+import os
 import re
 
 import requests
@@ -59,3 +61,23 @@ def is_fb(form: dict | None) -> bool:
     """客人登入方式是不是拓元的 FB（「拓元-fb」/ fb / facebook）。"""
     how = ((form or {}).get("登入方式") or "").lower()
     return "fb" in how or "facebook" in how or "臉書" in how
+
+
+# ---- profile 記得它屬於哪位客人（只存 LINE userId，不存帳密）----
+# 建立 Profile 時從客人卡片開 → 寫下 owner；搶票時選了這個 profile，就知道要抓誰的帳密自動登入。
+OWNER_FILE = "customer.json"
+
+
+def write_owner(profile_dir: str, user_id: str) -> None:
+    os.makedirs(profile_dir, exist_ok=True)
+    with open(os.path.join(profile_dir, OWNER_FILE), "w", encoding="utf-8") as f:
+        json.dump({"user_id": user_id}, f)
+
+
+def read_owner(profile_dir: str) -> str:
+    """profile 所屬客人的 LINE userId；沒記錄（手動建的舊 profile）回空字串。"""
+    try:
+        with open(os.path.join(profile_dir, OWNER_FILE), encoding="utf-8") as f:
+            return json.load(f).get("user_id", "")
+    except (OSError, ValueError):
+        return ""
