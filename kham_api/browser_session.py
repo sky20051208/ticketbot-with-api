@@ -157,6 +157,15 @@ async def open_and_login(user_data_dir: str, proxy_url: str = "", timeout: int =
     return browser, tab, False
 
 
+async def relogin(tab, user_data_dir: str) -> bool:
+    """跑到一半 session 掉了：用存好的帳密重登。沒存帳密 / 登入失敗回 False。
+    登入後分頁停在登入頁（kham 網域），呼叫端自己導回要用的頁面。"""
+    saved = credentials.load(user_data_dir) if user_data_dir else None
+    if not saved:
+        return False
+    return await auto_login(tab, *saved)
+
+
 def utk02_url(url: str) -> str:
     """UTK02 底下的相對網址（parsing 產的都是）→ 絕對網址。已是絕對就原樣回。
     fetch 的相對網址是相對「分頁目前所在頁」解析的，分頁不一定停在 UTK02，所以一律轉絕對。"""

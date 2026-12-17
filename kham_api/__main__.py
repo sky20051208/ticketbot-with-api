@@ -20,7 +20,7 @@ from timeWatcher import TimeWatcher
 from LineBot import line_push
 
 from kham_api import parsing, captcha
-from kham_api.browser_session import open_and_login, goto, page_fetch
+from kham_api.browser_session import open_and_login, goto, page_fetch, relogin
 from kham_api import reserve as kham_reserve
 
 
@@ -63,9 +63,35 @@ async def _fetch_page(tab, url: str, log: bool = False) -> tuple[str, str]:
     return res.get("text") or "", res.get("url") or ""
 
 
+RELOGIN_COOLDOWN = 60.0    # 兩次自動重登至少隔多久
+RELOGIN_MAX_FAILS = 3      # 連續失敗幾次就放棄（密碼被改 / 帳號被鎖時別一直試）
+
+
+async def _relogin(tab, state: dict) -> bool:
+    """登入掉了就用存好的帳密重登，成功後導回活動頁。有冷卻、連續失敗會放棄。
+    沒存帳密 / 放棄時回 False，由呼叫端提示使用者手動登入。"""
+    if state.get("relogin_fails", 0) >= RELOGIN_MAX_FAILS:
+        return False
+    if time.monotonic() - state.get("relogin_at", -RELOGIN_COOLDOWN) < RELOGIN_COOLDOWN:
+        return False
+    state["relogin_at"] = time.monotonic()
+    print("[LOGIN] 登入掉了，用存好的帳密自動重登...")
+    if await relogin(tab, config.CHROME_USER_DATA_DIR):
+        state["relogin_fails"] = 0
+        state["login_warned"] = False
+        await goto(tab, state["date_url"])
+        print("[LOGIN] 自動重登完成，繼續")
+        return True
+    state["relogin_fails"] = state.get("relogin_fails", 0) + 1
+    if state["relogin_fails"] >= RELOGIN_MAX_FAILS:
+        print(f"[LOGIN] 自動重登連續失敗 {RELOGIN_MAX_FAILS} 次，不再嘗試（避免帳號被鎖），請手動登入")
+    return False
+
+
 async def _keepalive(tab, url: str, interval: float = 30.0):
     """倒數期間背景跑：定期打活動頁，保住 ASP.NET session 跟 Chrome 到 Google 邊緣的連線，
     順便檢查登入有沒有掉（掉了要到 T-0 送單才會發現，那時已經來不及）。T-0 被 cancel。"""
+    state = {"date_url": url}
     warned = False
     try:
         while True:
@@ -73,9 +99,12 @@ async def _keepalive(tab, url: str, interval: float = 30.0):
             html, _ = await _fetch_page(tab, url)
             if not html:
                 print("[KEEPALIVE] ⚠️ 活動頁打不到")
-            elif parsing.logged_in(html) is False and not warned:
-                print("[KEEPALIVE] ⚠️ 登入已失效！請在瀏覽器視窗重新登入，不然開賣時送不了單")
-                warned = True
+            elif parsing.logged_in(html) is False:
+                if await _relogin(tab, state):
+                    warned = False
+                elif not warned:
+                    print("[KEEPALIVE] ⚠️ 登入已失效！請在瀏覽器視窗重新登入，不然開賣時送不了單")
+                    warned = True
     except asyncio.CancelledError:
         pass
 
@@ -114,7 +143,7 @@ async def _grab(tab, date_url: str, amount: int, perfs: list[dict] | None = None
     started = time.monotonic()
     listed = time.monotonic()
     wait_perf, wait_area = _Throttle(), _Throttle()
-    state = {"accept_split": False}   # 電腦配位：先只要連號，沒拿到下一輪才接受不連位，兩者交替
+    state = {"accept_split": False, "date_url": date_url}   # 電腦配位：先只要連號，沒拿到下一輪才接受不連位，兩者交替
     clearing_announced = login_warned = False
 
     def _idle_wait() -> float:
@@ -148,6 +177,9 @@ async def _grab(tab, date_url: str, amount: int, perfs: list[dict] | None = None
             status, result = await _try_perf(tab, perf, amount, state, only=len(ranked) == 1)
             if status == "done":
                 return result
+            if status == "retry":       # 剛自動重登完，馬上從頭再來
+                delay = 1.0
+                break
             if status == "error":       # 頁面讀不到 / 被導走：多半被擋了，整輪先退避
                 delay = BLOCKED_COOLDOWN
                 break
@@ -169,7 +201,7 @@ async def _grab(tab, date_url: str, amount: int, perfs: list[dict] | None = None
 
 async def _try_perf(tab, perf: dict, amount: int, state: dict, *, only: bool) -> tuple[str, object]:
     """看一個場次，有票就送單。回 (狀態, 內容)：
-    empty 沒票 / error 頁面讀不到 / failed 送單沒成功(原因) / done 停下來(_grab 的回傳值)。"""
+    empty 沒票 / retry 剛自動重登完 / error 頁面讀不到 / failed 送單沒成功(原因) / done 停下來(_grab 的回傳值)。"""
     strict = config.CLEAR_MODE == "嚴格"
     pick = dict(keyword=config.AREA_KEYWORD, exclude=config.EXCLUDE_AREA_KEYWORD, amount=amount,
                 strict=strict, mode=config.AREA_AUTO_SELECT_MODE,
@@ -179,8 +211,11 @@ async def _try_perf(tab, perf: dict, amount: int, state: dict, *, only: bool) ->
     if not html or (quantity and "UTK0202" not in final):
         print(f"[NAV] 頁面讀取失敗 {final}，{BLOCKED_COOLDOWN:.0f}s 後重試")
         return "error", None
+    if parsing.logged_in(html) is False:
+        if await _relogin(tab, state):
+            return "retry", None
     if parsing.logged_in(html) is False and not state.get("login_warned"):
-        # 掛著清票好幾小時，session 中途掉了要馬上講 —— 不然要等到有票那一刻才發現。
+        # 沒存帳密 / 自動重登失敗：掛著清票好幾小時 session 中途掉了要馬上講。
         # 分頁就停在寬宏上，使用者直接在視窗重登，我們的 fetch 立刻就跟著有效
         print("[GRAB] ⚠️ 登入已失效！請在瀏覽器視窗重新登入（清票繼續跑，但有票也送不出去）")
         state["login_warned"] = True
@@ -217,6 +252,8 @@ async def _try_perf(tab, perf: dict, amount: int, state: dict, *, only: bool) ->
             return "error", None
 
     if parsing.logged_in(seat_html) is False:
+        if await _relogin(tab, state):
+            return "retry", None
         print("[NAV] ❌ 送單頁顯示未登入，送不了單。請在瀏覽器視窗重新登入")
         return "done", {"cart": None, "seat_url": url, "perf": perf}
 

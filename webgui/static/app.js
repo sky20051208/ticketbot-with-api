@@ -152,6 +152,8 @@ function applyCustomerForm(card, form) {
   }
   if (form["演唱會日期"]) setVal(".f-date", form["演唱會日期"]);
   if (form["會員碼"]) setVal(".f-presale", form["會員碼"]);
+  const fee = (form["代搶費"] || "").replace(/[,，]/g, "").match(/\d+/);
+  if (fee) setVal(".f-fee", fee[0]);
   const rnd = form["是否同意清票時以全場隨機"] || "";
   if (/是|同意|好|ok/i.test(rnd) && !/否|不/.test(rnd)) setVal(".f-clearmode", "寬鬆");
   else if (/否|不/.test(rnd)) setVal(".f-clearmode", "嚴格");

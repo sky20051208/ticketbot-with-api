@@ -343,6 +343,8 @@ function formPage(token, prev) {
     field("是否同意清票時以全場隨機", "沒搶到想要的，要不要幫你「清票」？",
       "開賣後常會陸續釋出退票。<br>選「是」：想要的都沒了，就隨機搶任何還有的位置（比較容易搶到，位置不一定好）<br>選「否」：只搶你填的價位 / 位置，沒有就不買",
       `<select name="是否同意清票時以全場隨機" required>${opt(["是", "否"], prev["是否同意清票時以全場隨機"] || "是")}</select>`) +
+    field("代搶費", "討論好的代搶費", "填我們事先跟你談好的代搶費金額（數字即可），例：500",
+      `<input name="代搶費" required inputmode="numeric" value="${v("代搶費")}" placeholder="例：500">`) +
     field("會員碼", "會員預購碼 / 序號", "有才填，沒有就空白",
       `<input name="會員碼" value="${v("會員碼")}">`, false) +
     field("備註", "備註", "有其他需求寫在這裡",
@@ -369,7 +371,7 @@ async function handleFormPage(env, request, url) {
     if (!userId) return page("連結失效", `<h1>連結已失效</h1><p>請回 LINE 重新輸入「搶票」。</p>`);
     const fields = {};
     for (const k of ["活動網址", "演唱會日期", "登入方式", "帳號", "密碼", "價位/位置", "張數",
-                     "是否同意清票時以全場隨機", "會員碼", "備註"]) {
+                     "是否同意清票時以全場隨機", "代搶費", "會員碼", "備註"]) {
       fields[k] = String(data.get(k) || "").trim().slice(0, 500);
     }
     if (!/^https?:\/\//i.test(fields["活動網址"])) {
