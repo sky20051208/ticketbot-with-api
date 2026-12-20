@@ -84,7 +84,7 @@ function matchesAny(text, keywords) {
 function tixuisidVideoMessage(env) {
   return {
     type: "video",
-    originContentUrl: `${env.PUBLIC_URL}/assets/tixuisid_tutorial.mp4`,
+    originalContentUrl: `${env.PUBLIC_URL}/assets/tixuisid_tutorial.mp4`,
     previewImageUrl: `${env.PUBLIC_URL}/assets/tixuisid_tutorial_preview.jpg`,
   };
 }
