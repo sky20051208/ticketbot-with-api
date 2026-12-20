@@ -64,6 +64,17 @@ const FORM_TEMPLATE =
 // 也是這些字（type=message），跟客人手打完全同一條路徑，不用另外處理 postback。
 const TICKET_KEYWORDS = ["搶票", "抢票", "登記", "登记"];
 const CANCEL_KEYWORDS = ["取消", "不要了"];
+const SHARE_KEYWORDS = ["分享我們", "分享我们", "分享"];
+
+// LINE 官方帳號加好友連結（見 config.py LINE 區塊 / memory project_line_oa）。
+// 用純連結回一則文字訊息，而不是 recommendOA 深連結 —— 後者只能叫出 LINE 內建的
+// 好友分享面板，不能複製連結、也不能用其他 app（WhatsApp/簡訊/IG）分享。
+// 純連結的文字訊息可以直接長按複製，或用 LINE 原生「轉傳」功能送給任何人。
+const LINE_OA_BASIC_ID = "@499rnwpv";
+const SHARE_TEXT =
+  "謝謝你的支持！歡迎把我們分享給朋友 🙌\n" +
+  "這是加好友連結（可直接複製或轉傳）：\n" +
+  `https://line.me/R/ti/p/${LINE_OA_BASIC_ID}`;
 
 function matchesAny(text, keywords) {
   return keywords.some(k => text.includes(k));
@@ -209,6 +220,12 @@ async function handleEvent(env, ev) {
     await clearPending(env, userId);
     await saveForm(env, userId, parseForm(text));
     await reply(env, replyToken, doneText(platformName(parseForm(text)["活動網址"])));
+    return;
+  }
+
+  // 分享按鈕/關鍵字：優先權高於搶票（避免「分享」被其他比對截走），且本身跟 pending 表單無關
+  if (matchesAny(text, SHARE_KEYWORDS)) {
+    await reply(env, replyToken, SHARE_TEXT);
     return;
   }
 

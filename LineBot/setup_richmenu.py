@@ -6,8 +6,10 @@
 API 建立 + 上傳圖片 + 設成全體客人預設選單。
 左半「搶票登記」動作是 type=message，點擊會送出跟客人手打「搶票」完全一樣的文字訊息，
 直接吃 LineBotWorker 現有的關鍵字比對（見 index.js 的 TICKET_KEYWORDS），不用改 webhook 邏輯。
-右半「分享我們」動作是 type=uri，連去 LINE 官方帳號的「推薦給朋友」分享頁
-（`line.me/R/nv/recommendOA/`），純 LINE 內建功能、不會進 webhook，不用額外處理。
+右半「分享我們」動作是 type=message（跟搶票一樣送文字進 webhook），回覆一則帶加好友連結
+的文字訊息（見 index.js 的 SHARE_KEYWORDS/SHARE_TEXT），客人可以直接複製連結或用 LINE
+原生轉傳功能分享給任何人 —— 比 recommendOA 深連結更彈性（那個只能叫出 LINE 內建好友
+分享面板，不能複製連結、也不能跳別的 app）。
 """
 import io
 import sys
@@ -22,7 +24,6 @@ UPLOAD_API = "https://api-data.line.me/v2/bot/richmenu"
 
 WIDTH, HEIGHT = 2500, 843
 FONT_PATH = r"C:\Windows\Fonts\msjhbd.ttc"  # 微軟正黑體 Bold
-LINE_OA_BASIC_ID = "@499rnwpv"  # 見 config.py 的 LINE 區塊 / memory project_line_oa
 
 
 def _headers(content_type: str | None = None) -> dict:
@@ -77,8 +78,7 @@ def main():
             },
             {
                 "bounds": {"x": half, "y": 0, "width": WIDTH - half, "height": HEIGHT},
-                "action": {"type": "uri", "label": "分享我們",
-                           "uri": f"https://line.me/R/nv/recommendOA/{LINE_OA_BASIC_ID}"},
+                "action": {"type": "message", "label": "分享我們", "text": "分享我們"},
             },
         ],
     }
