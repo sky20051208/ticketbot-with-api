@@ -104,7 +104,8 @@
             <div class="field f-narrow"><label>搶票費</label><input class="fld f-fee" type="text" placeholder="800" title="寫進通知訊息的搶票費金額（每個客人不同）"></div>
 
             <div class="field"><label>帳號 PROFILE</label><select class="fld f-profile" title="選 chrome profile；(手貼COOKIE) 則用右側 COOKIE 欄位"></select></div>
-            <div class="field f-span3"><label>COOKIE</label><input class="fld f-cookie cookie" type="text" title="拓元=完整 cookie 字串&#10;遠大=user cookie / access_token&#10;ibon=ibonqware 那一顆（整串 cookie 也吃）&#10;寬宏不用（只支援 chrome profile 登入）"></div>
+            <div class="field f-span3"><label>COOKIE</label><input class="fld f-cookie cookie" type="text" title="拓元=完整 cookie 字串（或勾「只填TIXUISID」後只填那一顆）&#10;遠大=user cookie / access_token&#10;ibon=ibonqware 那一顆（整串 cookie 也吃）&#10;寬宏不用（只支援 chrome profile 登入）"></div>
+            <label class="check f-tixuisid-wrap" title="拓元專用：COOKIE 欄只填 TIXUISID 這一顆值（教學影片教客人怎麼複製），不用整串 cookie。&#10;bot 開搶時會自動開一次性瀏覽器把它換成完整登入 cookie。其他平台此設定不生效"><input type="checkbox" class="f-tixuisid"><span>只填TIXUISID</span></label>
           </div>
         </div>
         <div class="log-box">

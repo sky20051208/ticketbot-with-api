@@ -18,7 +18,9 @@ worker race condition 會讓 auth dialog 跳出來。所以改走 **localhost br
 的小型轉發器，bridge 自己塞 Proxy-Authorization header 給 CliProxy，Chrome 那邊看到的只是個
 no-auth localhost proxy（見 [tixcraftapi/proxy_bridge.py](tixcraftapi/proxy_bridge.py)）。
 """
+import shutil
 import sys
+import tempfile
 import time
 from urllib.parse import urlparse
 
@@ -387,6 +389,45 @@ def extract_cookies(driver) -> str:
     cookie_str = "; ".join(f"{c['name']}={c['value']}" for c in cookies)
     print(f"[LOGIN] 抓到 {len(cookies)} 個 cookie")
     return cookie_str
+
+
+def resolve_tixuisid_cookie(tixuisid: str, proxy_url: str = "", bind_ip: str = "", timeout: float = 20.0) -> str:
+    """客人只給一顆 `TIXUISID`（教學影片示範怎麼從 DevTools 複製），把它換成完整 cookie 字串。
+
+    研究結論（2026-12）：`BID` / `eps_sid` / `_csrf` 這些是**任何一個真瀏覽器**造訪過
+    tixcraft 就會自己生出來的，跟是不是客人自己的帳號無關；真正代表「這個人是誰」的只有
+    `TIXUISID`。所以不用客人的 profile，用一個**用完即丟的全新 profile** 開 Chrome 走一輪
+    首頁（過 eps 挑戰拿到 BID/eps_sid），把客人的 TIXUISID 塞進去，就等於客人自己登入。
+
+    失敗（eps 被擋 / TIXUISID 過期）回傳空字串，呼叫端要印錯誤、不要假裝成功送出空 cookie。
+    """
+    tmp_dir = tempfile.mkdtemp(prefix="tix_uisid_")
+    driver = None
+    try:
+        driver = launch_browser(tmp_dir, window_w=config.WINDOW_W, window_h=config.WINDOW_H,
+                                window_x=config.WINDOW_X, window_y=config.WINDOW_Y,
+                                proxy_url=proxy_url, bind_ip=bind_ip)
+        driver.get(f"{BASE}/")
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline and _challenge_blocked(driver):
+            time.sleep(1.0)
+        if _challenge_blocked(driver):
+            print("[LOGIN] ✗ 換取 TIXUISID 失敗：新 profile 過不了 eps 挑戰（出口 IP 風評問題）")
+            return ""
+
+        driver.add_cookie({"name": "TIXUISID", "value": tixuisid.strip(),
+                           "domain": ".tixcraft.com", "path": "/"})
+        if not _already_logged_in(driver, wait=timeout):
+            print("[LOGIN] ✗ TIXUISID 看起來已失效或不正確（注入後仍判定未登入）")
+            return ""
+
+        cookie_str = extract_cookies(driver)
+        print("[LOGIN] TIXUISID 換取登入 cookie 成功")
+        return cookie_str
+    finally:
+        if driver is not None:
+            driver.quit()
+        shutil.rmtree(tmp_dir, ignore_errors=True)
 
 
 def inject_cookies_and_go(driver, session, target_url: str, acc_id: int = 0):

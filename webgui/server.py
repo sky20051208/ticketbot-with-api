@@ -65,6 +65,7 @@ class InstanceConfig(BaseModel):
     LOCAL_BIND_IP: str = ""
     LINE_USER_ID: str = ""   # 客人的 LINE userId（LINE 客服 bot 登記取得；空 = 不推播）
     TICKET_FEE: str = ""     # 搶票費（每個客人不同，寫進通知訊息）
+    tixuisid_mode: bool = False  # 純前端用，拓元專用：COOKIE 欄只填 TIXUISID（教學影片），而非整串 cookie
     chrome_profile: str = MANUAL_COOKIE_OPTION  # 純前端用，「當前平台」選的 chrome profile 名
     # 純前端用，每平台各記一個 profile（{PLATFORM: profile名}）；切平台時前端自動套用對應的，
     # save_config 也以這份為準決定 COOKIE_SOURCE / CHROME_USER_DATA_DIR
@@ -116,7 +117,12 @@ def save_config(id: int, cfg: InstanceConfig, tile: dict):
     # 以「當前平台」對應的 profile 為準（chrome_profile_map），沒有再 fallback chrome_profile
     prof = cfg.chrome_profile_map.get(cfg.PLATFORM) or cfg.chrome_profile
     use_userdata = bool(prof) and prof != MANUAL_COOKIE_OPTION
-    out["COOKIE_SOURCE"] = "userdata" if use_userdata else "string"
+    if use_userdata:
+        out["COOKIE_SOURCE"] = "userdata"
+    elif cfg.PLATFORM == "TIXCRAFT" and cfg.tixuisid_mode:
+        out["COOKIE_SOURCE"] = "tixuisid"
+    else:
+        out["COOKIE_SOURCE"] = "string"
     if use_userdata:
         sub = CHROME_PROFILES_DIR / cfg.PLATFORM.lower() / prof   # 平台子資料夾（新）
         flat = CHROME_PROFILES_DIR / prof                          # 舊版扁平（相容）

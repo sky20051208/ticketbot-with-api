@@ -13,10 +13,12 @@ PLATFORM = "TIXCRAFT"
 
 # --- 帳號 ---
 COOKIE = ""  # 拓元登入後的完整 cookie 字串（COOKIE_SOURCE="string" 時用）
+# 拓元 COOKIE_SOURCE="tixuisid" 時這格只填 TIXUISID 這顆的值，bot 自己換成完整 cookie
 
 # cookie 來源:
 #   "string"   = 直接用上面的 COOKIE 字串
 #   "userdata" = bot 開 Chrome（用 CHROME_USER_DATA_DIR 的 profile）自己抓 cookie
+#   "tixuisid" = 拓元專用：COOKIE 只填 TIXUISID 值，bot 自動換成完整 cookie 字串
 COOKIE_SOURCE = "string"
 CHROME_USER_DATA_DIR = ""  # COOKIE_SOURCE="userdata" 時，Chrome profile 資料夾路徑
 

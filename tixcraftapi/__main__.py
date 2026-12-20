@@ -186,14 +186,26 @@ def main():
     load_config_override()
     perf.install()      # 只有 TIX_PERF=1 才會掛，正式搶票不受影響
 
-    # --- userdata 模式：proxy 必須先 acquire 才能讓 Chrome login 走 proxy IP ---
+    # --- userdata / tixuisid 模式：proxy 必須先 acquire 才能讓 Chrome login 走 proxy IP ---
     # （否則登入 cookie 綁到你家 IP，多帳號一比對就破功）
     proxy_acquired_early = False
-    if config.ENABLE_PROXY_POOL and config.COOKIE_SOURCE == "userdata":
+    if config.ENABLE_PROXY_POOL and config.COOKIE_SOURCE in ("userdata", "tixuisid"):
         proxy_pool.acquire()
         proxy_acquired_early = True
 
-    # --- cookie 來源：userdata 模式用 Chrome profile 自己抓；string 模式用 config.COOKIE ---
+    # --- tixuisid 模式：客人只給 TIXUISID 值，bot 自己開一次性 profile 換成完整 cookie ---
+    # 換完直接變成 string 模式繼續跑，下面的流程不用再特判
+    if config.COOKIE_SOURCE == "tixuisid":
+        if not config.COOKIE:
+            print("[ERROR] COOKIE_SOURCE=tixuisid 但沒填 TIXUISID 值")
+            return
+        config.COOKIE = browser_login.resolve_tixuisid_cookie(
+            config.COOKIE, proxy_url=config.CURRENT_PROXY, bind_ip=config.LOCAL_BIND_IP)
+        if not config.COOKIE:
+            print("[ERROR] TIXUISID 換取登入 cookie 失敗，請重新用教學影片的步驟複製最新的值")
+            return
+
+    # --- cookie 來源：userdata 模式用 Chrome profile 自己抓；string/tixuisid 模式用 config.COOKIE ---
     login_driver = None
     if config.COOKIE_SOURCE == "userdata":
         if not config.CHROME_USER_DATA_DIR:

@@ -241,6 +241,8 @@ function renderCard(item) {
   });
   bindText  (card, ".f-fee",      cfg.TICKET_FEE);
   bindText  (card, ".f-cookie",   cfg.COOKIE);
+  card.querySelector(".f-tixuisid").checked = !!cfg.tixuisid_mode;
+  card.querySelector(".f-tixuisid").addEventListener("change", () => scheduleSave(card));
 
   // 每平台各記一個 chrome profile：下拉只列「當前平台」的 profile，切 PLATFORM 時自動重列+套用
   card._profileMap = Object.assign({}, cfg.chrome_profile_map || {});
@@ -276,6 +278,7 @@ function renderCard(item) {
   const applyLocks = () => {
     const usingProfile = card.querySelector(".f-profile").value !== MANUAL_COOKIE;
     card.querySelector(".f-cookie").disabled = usingProfile;
+    card.querySelector(".f-tixuisid").disabled = usingProfile;
     const byKeyword = card.querySelector(".f-areamode").value === "關鍵字優先";
     card.querySelector(".f-area").disabled = !byKeyword;
   };
@@ -343,6 +346,7 @@ function readCardConfig(card) {
     LINE_USER_ID:            card.querySelector(".f-lineuser").value,
     TICKET_FEE:              card.querySelector(".f-fee").value,
     COOKIE:                  card.querySelector(".f-cookie").value,
+    tixuisid_mode:           card.querySelector(".f-tixuisid").checked,
   };
 }
 
