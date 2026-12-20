@@ -693,16 +693,38 @@ async function handleUploadAsset(env, request, name) {
   return Response.json({ ok: true, name, bytes: bytes.byteLength });
 }
 
-async function handleGetAsset(env, name) {
+async function handleGetAsset(env, name, request) {
   const row = await env.DB.prepare("SELECT data, content_type FROM assets WHERE name = ?")
     .bind(name).first();
   if (!row) return new Response("not found", { status: 404 });
-  return new Response(new Uint8Array(row.data), {
-    headers: {
-      "Content-Type": row.content_type,
-      "Cache-Control": "public, max-age=86400",
-    },
-  });
+  const data = new Uint8Array(row.data);
+  const baseHeaders = {
+    "Content-Type": row.content_type,
+    "Cache-Control": "public, max-age=86400",
+    "Accept-Ranges": "bytes",
+  };
+
+  // LINE 的影片訊息播放器是標準 HTML5 video，一定會先送 Range 探測（哪怕只要 bytes=0-1）
+  // 來決定能不能串流；伺服器只會回整包 200 的話，它就卡在轉圈圈等不到 206，永遠讀不到內容。
+  const range = request && request.headers.get("Range");
+  if (range) {
+    const m = range.match(/bytes=(\d*)-(\d*)/);
+    if (m) {
+      const total = data.byteLength;
+      const start = m[1] ? parseInt(m[1], 10) : 0;
+      const end = m[2] ? parseInt(m[2], 10) : total - 1;
+      const slice = data.subarray(start, Math.min(end, total - 1) + 1);
+      return new Response(slice, {
+        status: 206,
+        headers: {
+          ...baseHeaders,
+          "Content-Range": `bytes ${start}-${start + slice.byteLength - 1}/${total}`,
+          "Content-Length": String(slice.byteLength),
+        },
+      });
+    }
+  }
+  return new Response(data, { headers: baseHeaders });
 }
 
 // ---------- entry ----------
@@ -748,9 +770,9 @@ export default {
 
     const assetMatch = url.pathname.match(/^\/assets\/([\w.-]+)$/);
     if (assetMatch) {
-      // LINE 抓 originContentUrl 前可能先送 HEAD 探測，跟 GET 一樣處理但丟掉 body
+      // LINE 抓 originalContentUrl 前可能先送 HEAD/Range 探測，跟 GET 一樣處理但丟掉 body
       if (request.method === "GET" || request.method === "HEAD") {
-        const res = await handleGetAsset(env, assetMatch[1]);
+        const res = await handleGetAsset(env, assetMatch[1], request);
         return request.method === "HEAD" ? new Response(null, { status: res.status, headers: res.headers }) : res;
       }
       if (request.method === "PUT") return handleUploadAsset(env, request, assetMatch[1]);
