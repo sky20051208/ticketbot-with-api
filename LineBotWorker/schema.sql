@@ -39,3 +39,13 @@ CREATE TABLE IF NOT EXISTS orders (
   created_at INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_orders_user ON orders (user_id);
+
+-- 常駐素材（教學影片/縮圖之類），跟 screenshots 不一樣的地方是沒有 TTL、用固定 name 當 key。
+-- 一次性上傳（本機跑，見 LineBot/upload_asset.py）：
+--   python -m LineBot.upload_asset <name> <檔案路徑>
+CREATE TABLE IF NOT EXISTS assets (
+  name         TEXT PRIMARY KEY,
+  data         BLOB NOT NULL,
+  content_type TEXT NOT NULL,
+  updated_at   INTEGER NOT NULL
+);

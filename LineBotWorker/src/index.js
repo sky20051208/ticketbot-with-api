@@ -80,6 +80,15 @@ function matchesAny(text, keywords) {
   return keywords.some(k => text.includes(k));
 }
 
+// 拓元 TIXUISID 教學影片（見 LineBot/upload_asset.py 上傳 assets 表）。
+function tixuisidVideoMessage(env) {
+  return {
+    type: "video",
+    originContentUrl: `${env.PUBLIC_URL}/assets/tixuisid_tutorial.mp4`,
+    previewImageUrl: `${env.PUBLIC_URL}/assets/tixuisid_tutorial_preview.jpg`,
+  };
+}
+
 async function lineApi(env, method, path, payload) {
   return fetch(`https://api.line.me${path}`, {
     method,
@@ -236,15 +245,20 @@ async function handleEvent(env, ev) {
       const link = `${env.PUBLIC_URL}/form?t=${await signToken(env, userId)}`;
       const orders = await listOrders(env, userId);
       if (!orders.length) {
-        await replyRaw(env, replyToken, [{
-          type: "template",
-          altText: "請點開連結填寫搶票資料",
-          template: {
-            type: "buttons",
-            text: "請點下方按鈕填寫搶票資料（約 1 分鐘），每一欄都有說明。填完會自動通知我們。",
-            actions: [{ type: "uri", label: "填寫搶票資料", uri: link }],
+        // 第一次登記：順便附拓元 TIXUISID 教學影片（拓元登入態可以只貼這顆值，
+        // 不用整串 cookie 也不用給密碼）。素材見 /assets/:name（LineBot/upload_asset.py 上傳）。
+        await replyRaw(env, replyToken, [
+          tixuisidVideoMessage(env),
+          {
+            type: "template",
+            altText: "請點開連結填寫搶票資料",
+            template: {
+              type: "buttons",
+              text: "請點下方按鈕填寫搶票資料（約 1 分鐘），每一欄都有說明。填完會自動通知我們。",
+              actions: [{ type: "uri", label: "填寫搶票資料", uri: link }],
+            },
           },
-        }]);
+        ].filter(Boolean));
         return;
       }
       // 已有訂單：每筆一張卡（修改 / 刪除），最後一張「新增一場」。LINE 輪播上限 10 張
@@ -660,6 +674,37 @@ async function handleGetImage(env, id) {
   });
 }
 
+// ---------- 常駐素材（教學影片/縮圖）：一次上傳，長期提供；跟 screenshots 的差別是沒有 TTL ----------
+
+async function handleUploadAsset(env, request, name) {
+  if (!checkAdminKey(env, request)) {
+    return new Response("unauthorized", { status: 401 });
+  }
+  const bytes = await request.arrayBuffer();
+  if (bytes.byteLength === 0) {
+    return new Response("empty body", { status: 400 });
+  }
+  const contentType = request.headers.get("Content-Type") || "application/octet-stream";
+  await env.DB.prepare(
+    "INSERT INTO assets (name, data, content_type, updated_at) VALUES (?, ?, ?, ?) " +
+    "ON CONFLICT(name) DO UPDATE SET data = excluded.data, content_type = excluded.content_type, " +
+    "updated_at = excluded.updated_at"
+  ).bind(name, bytes, contentType, Date.now()).run();
+  return Response.json({ ok: true, name, bytes: bytes.byteLength });
+}
+
+async function handleGetAsset(env, name) {
+  const row = await env.DB.prepare("SELECT data, content_type FROM assets WHERE name = ?")
+    .bind(name).first();
+  if (!row) return new Response("not found", { status: 404 });
+  return new Response(new Uint8Array(row.data), {
+    headers: {
+      "Content-Type": row.content_type,
+      "Cache-Control": "public, max-age=86400",
+    },
+  });
+}
+
 // ---------- entry ----------
 
 export default {
@@ -699,6 +744,16 @@ export default {
     const imgMatch = url.pathname.match(/^\/img\/([0-9a-f-]+)$/);
     if (imgMatch && request.method === "GET") {
       return handleGetImage(env, imgMatch[1]);
+    }
+
+    const assetMatch = url.pathname.match(/^\/assets\/([\w.-]+)$/);
+    if (assetMatch) {
+      // LINE 抓 originContentUrl 前可能先送 HEAD 探測，跟 GET 一樣處理但丟掉 body
+      if (request.method === "GET" || request.method === "HEAD") {
+        const res = await handleGetAsset(env, assetMatch[1]);
+        return request.method === "HEAD" ? new Response(null, { status: res.status, headers: res.headers }) : res;
+      }
+      if (request.method === "PUT") return handleUploadAsset(env, request, assetMatch[1]);
     }
 
     return new Response("not found", { status: 404 });
