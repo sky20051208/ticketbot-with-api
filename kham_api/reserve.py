@@ -156,6 +156,7 @@ async def add_to_cart(tab, seat_url: str, seat_html: str, *, amount: int, keywor
 async def _submit(tab, page_url: str, state: dict, *, kind: str, post_url: str, make_body,
                   max_retry: int) -> tuple[str | None, str]:
     """抓驗證碼 → POST，驗證碼錯換一張重試。三種送單頁共用。"""
+    t_enter = time.monotonic()
     wait_ms = state["max_wait_ms"]
     if wait_ms:
         print(f"[RESERVE] 頁面設了 maxWaitTime={wait_ms}ms，送單前會照官方等這麼久")
@@ -187,6 +188,10 @@ async def _submit(tab, page_url: str, state: dict, *, kind: str, post_url: str, 
         if "驗證碼" in text:
             print(f"[RESERVE] #{attempt} 驗證碼錯（{chk}），換一張重試")
             continue
+        if res.get("status") == 408:
+            # 408 原因還不明（格式跟官方一致、且偶爾會成功）：留證據，看是哪一層回的、跟時間差有沒有關
+            print(f"[RESERVE] 408 證據: 距進頁 {time.monotonic() - t_enter:.2f}s、body {len(body)}B、"
+                  f"headers={json.dumps(res.get('headers') or {}, ensure_ascii=False)}")
         # 沒有成功特徵 = 失敗。座位被搶走 / 尚未開賣等格式還沒實測過，原文印出來留證據
         print(f"[RESERVE] #{attempt} 未成功，回應: {json.dumps(text[:300], ensure_ascii=False)}")
         return None, REASON_FAILED

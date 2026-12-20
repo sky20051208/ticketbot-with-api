@@ -6,6 +6,7 @@
 沒搶到不會停，照三平台統一清票模型繼續等回流票（見 `_grab` 上面的常數）。
 只做串接，搶票步驟在 kham_api 其他檔（parsing / browser_session / reserve / captcha）。
 """
+import os
 import sys
 import time
 import json
@@ -22,7 +23,7 @@ from LineBot import line_push
 from kham_api import parsing, captcha
 import customer_form
 from kham_api import credentials
-from kham_api.browser_session import open_and_login, goto, page_fetch, relogin
+from kham_api.browser_session import open_and_login, goto, page_fetch, relogin, enable_post_log
 from kham_api import reserve as kham_reserve
 
 
@@ -60,6 +61,8 @@ def _install_log_timestamp():
 async def _fetch_page(tab, url: str, log: bool = False) -> tuple[str, str]:
     """頁內 GET → (HTML, 轉址後的網址)。失敗回 ("", 網址)。"""
     res = await page_fetch(tab, url, log=log)
+    if res.get("status") == 429:
+        print("[BLOCKED] 寬宏回 429 請求頻率過高（頁面會顯示「請求頻率過高」），照退避時間再試")
     if not res.get("ok") or res.get("status") != 200:
         return "", res.get("url", "")
     return res.get("text") or "", res.get("url") or ""
@@ -127,11 +130,11 @@ class _Throttle:
 #   有票 → 立刻送單，永不冷卻
 #   剛開跑（含剛過 T-0）→ 全速輪詢抓開賣瞬間
 #   開賣後目標售完 / 被搶走 → 5s 等回流
-#   請求失敗 / 被擋 → 8s 退避
+#   請求失敗 / 被擋（429 / 403）→ 30s 退避（寬宏會依 IP 頻率擋，越打越久）
 #   無總時間上限，跑到搶到 / 致命錯誤 / 使用者 GUI STOP
-POLL_INTERVAL = 0.4
+POLL_INTERVAL = 1.0
 CLEAR_COOLDOWN = 5.0
-BLOCKED_COOLDOWN = 8.0
+BLOCKED_COOLDOWN = 30.0
 LIST_REFRESH = 60.0        # 場次清單多久重抓一次
 FULL_SPEED_WINDOW = 60.0   # 開跑後這段時間一律全速（沒有 T-0 也可能是人工掐點開跑）
 
@@ -305,6 +308,8 @@ async def main_async():
         return
 
     captcha.warmup()  # 開賣前把 OCR 模型載入
+    if os.environ.get("KHAM_NETLOG"):
+        await enable_post_log(tab)
 
     # 分頁先停到活動的選日期頁：之後全走頁內 fetch，分頁必須在 kham.com.tw 同源上。
     # 順便把場次列出來，PRODUCT_ID / DATE_KEYWORD 填錯可以在倒數時就發現

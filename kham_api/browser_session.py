@@ -231,7 +231,8 @@ async def page_fetch(tab, url: str, method: str = "GET",
         f"const r=await fetch({json.dumps(url)},{json.dumps(opts)});"
         "const _b=performance.now();"
         "const t=await r.text();"
-        "return JSON.stringify({ok:true,status:r.status,url:r.url,text:t,"
+        "const h={};r.headers.forEach((v,k)=>{h[k]=v});"
+        "return JSON.stringify({ok:true,status:r.status,url:r.url,text:t,headers:h,"
         "_ttfb_ms:Math.round(_b-_a),_net_ms:Math.round(performance.now()-_a)});"
         "}catch(e){return JSON.stringify({ok:false,error:String(e)});}})()"
     )
@@ -253,3 +254,39 @@ async def page_fetch(tab, url: str, method: str = "GET",
         print(f"[RTT] {method} {label}  net={res.get('_ttfb_ms','?')}ms "
               f"body={res.get('_net_ms','?')}ms wall={wall}ms  HTTP {res.get('status','-')}")
     return res
+
+
+async def enable_post_log(tab):
+    """除錯用（環境變數 KHAM_NETLOG=1）：把送單 POST 的實際 header / 回應印出來。
+    bot 的 fetch 跟人手動按的 POST 會並排出現，用來找出 408 到底差在哪。cookie 只印名字不印值。"""
+    posts = {}
+
+    def _show(tag, rid, headers):
+        h = {k: (("[" + ",".join(c.split("=")[0].strip() for c in v.split(";")) + "]") if k.lower() == "cookie" else v)
+             for k, v in (headers or {}).items()}
+        print(f"[NETLOG] {tag} {rid[:6]} {json.dumps(h, ensure_ascii=False)}")
+
+    async def on_req(ev: cdp.network.RequestWillBeSent):
+        r = ev.request
+        if r.method == "POST" and "UTK02" in r.url:
+            posts[ev.request_id] = True
+            init = getattr(ev.initiator, "type_", None)
+            print(f"[NETLOG] POST {r.url.split('/')[-1][:40]} id={ev.request_id[:6]} "
+                  f"發起者={getattr(init, 'value', init)} 頁面={ev.document_url.split('/')[-1][:50]} "
+                  f"body={len(r.post_data or '')}B")
+            _show("req ", str(ev.request_id), r.headers)
+
+    async def on_extra(ev: cdp.network.RequestWillBeSentExtraInfo):
+        if ev.request_id in posts:
+            _show("wire", str(ev.request_id), ev.headers)
+
+    async def on_resp(ev: cdp.network.ResponseReceivedExtraInfo):
+        if ev.request_id in posts:
+            print(f"[NETLOG] resp {str(ev.request_id)[:6]} HTTP {ev.status_code} "
+                  f"protocol/headers={json.dumps({k: v for k, v in ev.headers.items() if k.lower() in ('content-length','connection','set-cookie')}, ensure_ascii=False)[:200]}")
+
+    await tab.send(cdp.network.enable())
+    tab.add_handler(cdp.network.RequestWillBeSent, on_req)
+    tab.add_handler(cdp.network.RequestWillBeSentExtraInfo, on_extra)
+    tab.add_handler(cdp.network.ResponseReceivedExtraInfo, on_resp)
+    print("[NETLOG] 送單 POST 網路紀錄已開（人手動按送出的那發也會印）")
