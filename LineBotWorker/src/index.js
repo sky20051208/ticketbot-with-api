@@ -420,11 +420,11 @@ function formPage(token, prev, concerts) {
     field("演唱會日期", "要搶哪一天", "例：12/25，有多場請寫清楚是哪一場；只有一場就寫「全場」",
       `<input name="演唱會日期" required value="${v("演唱會日期")}">`) +
     field("登入方式", "你平常用什麼登入該售票網站？", "我們會用你的帳號幫你搶，請選你註冊時用的方式",
-      `<select name="登入方式" required><option value="">請選擇</option>${opt(["拓元-fb", "拓元-google", "遠大帳號", "寬宏帳號", "KKTIX 帳號", "ibon 帳號"], prev["登入方式"])}</select>`) +
-    field("帳號", "帳號", "拓元請填 fb 或 google 的帳號（email 或手機）；其他平台填該站帳號",
-      `<input name="帳號" required value="${v("帳號")}" autocomplete="off">`) +
-    field("密碼", "密碼", "只用於幫你搶票，搶到後我們會立刻登出，不會改動你的帳號",
-      `<input name="密碼" required value="${v("密碼")}" autocomplete="off">`) +
+      `<select name="登入方式" id="login-method" required><option value="">請選擇</option>${opt(["拓元-fb", "拓元-google", "拓元-tixuisid", "遠大帳號", "寬宏帳號", "KKTIX 帳號", "ibon 帳號"], prev["登入方式"])}</select>`) +
+    field("帳號", "帳號", "拓元請填 fb 或 google 的帳號（email 或手機）；其他平台填該站帳號。<br>若登入方式選「拓元-tixuisid」，這裡改填 TIXUISID 值（看我們傳的教學影片），密碼留空即可",
+      `<input name="帳號" id="acc-input" required value="${v("帳號")}" autocomplete="off">`) +
+    field("密碼", "密碼", "只用於幫你搶票，搶到後我們會立刻登出，不會改動你的帳號<br><span style=\"color:#d33;font-weight:600\">選「拓元-tixuisid」免填</span>",
+      `<input name="密碼" id="pwd-input" required value="${v("密碼")}" autocomplete="off">`) +
     field("價位/位置", "想搶的價位 / 位置（依順序）", "用分號 ; 隔開，最後一格填你可以接受的價位。<br>例：<b>搖滾A;搖滾B;6800</b> → 先搶搖滾A，沒有再搶搖滾B，都沒有就找接近 6800 的位置",
       `<input name="價位/位置" required value="${v("價位/位置")}">`) +
     field("張數", "張數", "", `<select name="張數" required>${opt(["1", "2", "3", "4"], prev["張數"] || "2")}</select>`) +
@@ -439,7 +439,12 @@ function formPage(token, prev, concerts) {
       `<textarea name="備註" rows="3">${v("備註")}</textarea>`, false) +
     `<div class="warn">⚠️ 搶到票後請等我們通知，<b>不要自己先登入該帳號</b>（同時登入可能被鎖）。` +
     `搶到的票只保留約 10 分鐘，請先完成匯款再結帳。</div><br>` +
-    `<button type="submit">送出</button></form>`;
+    `<button type="submit">送出</button></form>` +
+    `<script>(function(){` +
+    `var sel=document.getElementById("login-method"),pwd=document.getElementById("pwd-input");` +
+    `function sync(){var isTix=sel.value==="拓元-tixuisid";pwd.required=!isTix;pwd.placeholder=isTix?"此登入方式免填":"";}` +
+    `sel.addEventListener("change",sync);sync();` +
+    `})();</script>`;
   return page("搶票資料", body);
 }
 

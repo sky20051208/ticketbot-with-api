@@ -145,6 +145,8 @@ function applyCustomerForm(card, form) {
     const el = card.querySelector(sel);
     if (el) el.value = "";
   }
+  const tixuisidBox = card.querySelector(".f-tixuisid");
+  if (tixuisidBox) { tixuisidBox.checked = false; tixuisidBox.dispatchEvent(new Event("change")); }
   setVal(".f-areamode", "關鍵字優先", true);
   setVal(".f-clearmode", "寬鬆");
   const prof = card.querySelector(".f-profile");
@@ -154,6 +156,12 @@ function applyCustomerForm(card, form) {
     const { platform, slug } = parseActivityUrl(url);
     if (platform) setVal(".f-platform", platform, true);  // change → 重列該平台的 chrome profile
     setVal(".f-slug", slug);
+  }
+  // 拓元-tixuisid：免建 profile，「帳號」欄位借放 TIXUISID 值，直接灌進 COOKIE + 勾選只填TIXUISID
+  if ((form["登入方式"] || "") === "拓元-tixuisid" && tixuisidBox) {
+    tixuisidBox.checked = true;
+    tixuisidBox.dispatchEvent(new Event("change"));
+    setVal(".f-cookie", (form["帳號"] || "").trim());
   }
   const qty = (form["張數"] || "").match(/\d+/);
   if (qty) setVal(".f-qty", qty[0]);
