@@ -21,6 +21,7 @@
       <button id="btn-start-all" class="btn btn-green">START ALL</button>
       <button id="btn-stop-all" class="btn btn-red">STOP ALL</button>
       <button id="btn-customers" class="btn btn-cyan">客人管理</button>
+      <button id="btn-concerts" class="btn btn-cyan">場次管理</button>
       <a href="/profiles" target="_blank" class="btn btn-cyan" style="text-decoration:none">建立 Profile</a>
       <button id="btn-update" class="btn btn-yellow" style="display:none"></button>
     </div>
@@ -41,6 +42,23 @@
         <input id="cust-concert" class="fld" type="text" placeholder="演唱會（選填）">
         <input id="cust-uid" class="fld" type="text" placeholder="LINE userId（U 開頭 33 碼）">
         <button id="btn-cust-add" class="btn btn-green">新增</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 場次管理面板（客人表單「活動網址」改下拉選這裡維護的清單，不再自己貼網址；資料也在 Cloudflare D1，走 /api/concerts proxy） -->
+  <div id="concert-modal" class="modal-mask" hidden>
+    <div class="modal">
+      <div class="modal-head">
+        <span>場次管理（客人表單下拉選單）</span>
+        <button id="btn-concerts-close" class="btn btn-red">✕</button>
+      </div>
+      <div class="modal-hint">在這裡填好的場次，客人填搶票表單時「活動網址」會變成下拉選單，從這份清單挑，不用自己貼網址。</div>
+      <div id="concert-list" class="customer-list"></div>
+      <div class="customer-add">
+        <input id="concert-name" class="fld" type="text" placeholder="名稱（客人會看到的）">
+        <input id="concert-url" class="fld" type="text" placeholder="活動網址 https://...">
+        <button id="btn-concert-add" class="btn btn-green">新增</button>
       </div>
     </div>
   </div>

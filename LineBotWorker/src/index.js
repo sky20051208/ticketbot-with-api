@@ -403,17 +403,20 @@ function field(name, label, hint, input, required = true) {
     (hint ? `<div class="hint">${hint}</div>` : "") + input + `</div>`;
 }
 
-function formPage(token, prev) {
+function formPage(token, prev, concerts) {
   const v = k => esc(prev[k] || "");
   const opt = (list, cur) => list.map(o => `<option${o === cur ? " selected" : ""}>${o}</option>`).join("");
+  const curUrl = prev["活動網址"] || "";
+  const concertOptions = concerts.length
+    ? `<option value="">請選擇</option>` + concerts.map(c =>
+        `<option value="${esc(c.url)}"${c.url === curUrl ? " selected" : ""}>${esc(c.name)}</option>`).join("")
+    : `<option value="">（目前還沒有可選的場次，請跟我們說一聲）</option>`;
   const body =
     `<h1>搶票資料</h1>` +
     `<form method="post" action="/form">` +
     `<input type="hidden" name="t" value="${esc(token)}">` +
-    field("活動網址", "活動網址", "到售票網站找到「該場演唱會」，複製網址貼上。<br>售票網站傳送門：" +
-      `<a href="https://tixcraft.com/activity" target="_blank">拓元</a>｜<a href="https://ticketplus.com.tw/" target="_blank">遠大</a>｜<a href="https://kktix.com/" target="_blank">KKTIX</a>｜<a href="https://kham.com.tw/" target="_blank">寬宏</a>｜<a href="https://ticket.ibon.com.tw/" target="_blank">ibon</a>` +
-      "<br>例：https://tixcraft.com/activity/detail/26_xxxxx",
-      `<input name="活動網址" required value="${v("活動網址")}" placeholder="https://...">`) +
+    field("活動網址", "要搶哪一場", "從我們開放代搶的場次裡選一個",
+      `<select name="活動網址" required>${concertOptions}</select>`) +
     field("演唱會日期", "要搶哪一天", "例：12/25，有多場請寫清楚是哪一場；只有一場就寫「全場」",
       `<input name="演唱會日期" required value="${v("演唱會日期")}">`) +
     field("登入方式", "你平常用什麼登入該售票網站？", "我們會用你的帳號幫你搶，請選你註冊時用的方式",
@@ -451,7 +454,7 @@ async function handleFormPage(env, request, url) {
         .bind(t.orderId, t.userId).first();
       prev = (row && safeParse(row.form)) || {};
     }
-    return formPage(token, prev);
+    return formPage(token, prev, await listConcerts(env));
   }
   if (request.method === "POST") {
     const data = await request.formData();
@@ -627,6 +630,45 @@ async function handleCustomersApi(env, request, url) {
   return new Response("not found", { status: 404 });
 }
 
+// ---------- /api/concerts（webgui「場次管理」用；客人表單的下拉也讀同一份） ----------
+
+async function listConcerts(env) {
+  const { results } = await env.DB.prepare(
+    "SELECT id, name, url FROM concerts ORDER BY id DESC").all();
+  return results;
+}
+
+async function handleConcertsApi(env, request, url) {
+  if (!checkAdminKey(env, request)) {
+    return new Response("unauthorized", { status: 401 });
+  }
+
+  const delMatch = url.pathname.match(/^\/api\/concerts\/(\d+)$/);
+  if (delMatch && request.method === "DELETE") {
+    const res = await env.DB.prepare("DELETE FROM concerts WHERE id = ?")
+      .bind(Number(delMatch[1])).run();
+    if (res.meta.changes === 0) return new Response("not found", { status: 404 });
+    return Response.json({ ok: true });
+  }
+
+  if (url.pathname === "/api/concerts" && request.method === "GET") {
+    return Response.json(await listConcerts(env));
+  }
+
+  if (url.pathname === "/api/concerts" && request.method === "POST") {
+    const body = await request.json();
+    const name = (body.name || "").trim();
+    const curl = (body.url || "").trim();
+    if (!name || !curl) return new Response("name/url required", { status: 400 });
+    if (!/^https?:\/\//i.test(curl)) return new Response("url 要以 https:// 開頭", { status: 400 });
+    await env.DB.prepare("INSERT INTO concerts (name, url, created_at) VALUES (?, ?, ?)")
+      .bind(name, curl, Date.now()).run();
+    return Response.json({ ok: true });
+  }
+
+  return new Response("not found", { status: 404 });
+}
+
 // ---------- 結帳頁截圖（Selenium 截圖只含瀏覽器內容，不含桌面/工具列） ----------
 // LINE 圖片訊息要求公開 HTTPS 網址讓 LINE 主動抓圖，本機 Python 沒有公開網址，
 // 借這裡暫存 + 服務：POST 上傳、GET /img/:id 公開讀取（id 是 UUID，無法猜測）。
@@ -757,6 +799,10 @@ export default {
 
     if (url.pathname.startsWith("/api/customers")) {
       return handleCustomersApi(env, request, url);
+    }
+
+    if (url.pathname.startsWith("/api/concerts")) {
+      return handleConcertsApi(env, request, url);
     }
 
     if (url.pathname === "/api/screenshot" && request.method === "POST") {

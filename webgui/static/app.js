@@ -537,6 +537,61 @@ $("#btn-cust-add").addEventListener("click", async () => {
   await reloadCustomers();
 });
 
+// ---------- 場次管理面板（資料存 Cloudflare D1，客人表單的「活動網址」下拉讀同一份，走 /api/concerts proxy） ----------
+
+async function reloadConcerts() {
+  let list;
+  try { list = await api("GET", "/api/concerts"); } catch (_) { list = []; }
+  const box = $("#concert-list");
+  box.innerHTML = "";
+  if (!list.length) {
+    box.innerHTML = '<div class="customer-empty">還沒有場次 — 下方新增後，客人填表單時就會出現在下拉選單</div>';
+    return;
+  }
+  for (const c of list) {
+    const row = document.createElement("div");
+    row.className = "customer-row";
+    const name = document.createElement("span");
+    name.className = "customer-name";
+    name.textContent = c.name;
+    const url = document.createElement("span");
+    url.className = "customer-concert";
+    url.textContent = c.url;
+    url.title = c.url;
+    const del = document.createElement("button");
+    del.className = "btn btn-red";
+    del.textContent = "刪除";
+    del.addEventListener("click", async () => {
+      if (!confirm(`刪除場次「${c.name}」？客人表單的下拉選單會跟著少這一項。`)) return;
+      await api("DELETE", `/api/concerts/${c.id}`);
+      await reloadConcerts();
+    });
+    row.append(name, url, del);
+    box.appendChild(row);
+  }
+}
+
+$("#btn-concerts").addEventListener("click", async () => {
+  await reloadConcerts();
+  $("#concert-modal").hidden = false;
+});
+$("#btn-concerts-close").addEventListener("click", () => {
+  $("#concert-modal").hidden = true;
+});
+$("#concert-modal").addEventListener("click", (e) => {
+  if (e.target === $("#concert-modal")) $("#concert-modal").hidden = true;
+});
+$("#btn-concert-add").addEventListener("click", async () => {
+  const name = $("#concert-name").value.trim();
+  const url  = $("#concert-url").value.trim();
+  if (!name || !url) { alert("名稱和網址都要填"); return; }
+  if (!/^https?:\/\//i.test(url)) { alert("網址要以 https:// 開頭"); return; }
+  await api("POST", "/api/concerts", { name, url });
+  $("#concert-name").value = "";
+  $("#concert-url").value = "";
+  await reloadConcerts();
+});
+
 // ---------- 線上更新：載入時問一次，有新版才顯示按鈕 ----------
 (async function checkUpdate() {
   let info;

@@ -49,3 +49,12 @@ CREATE TABLE IF NOT EXISTS assets (
   content_type TEXT NOT NULL,
   updated_at   INTEGER NOT NULL
 );
+
+-- 演唱會清單（你自己維護，見 webgui topbar「場次管理」）：客人填表單時改成從這裡下拉選，
+-- 不再自己貼網址。新到舊排序，當前場次清單的「當前」就是這張表的全部內容。
+CREATE TABLE IF NOT EXISTS concerts (
+  id         INTEGER PRIMARY KEY AUTOINCREMENT,
+  name       TEXT NOT NULL,
+  url        TEXT NOT NULL,
+  created_at INTEGER NOT NULL
+);

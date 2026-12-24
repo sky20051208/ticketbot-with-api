@@ -533,6 +533,54 @@ async def delete_customer(user_id: str):
     return {"ok": True}
 
 
+# 場次清單也存同一份 Cloudflare D1（LineBotWorker/ 的 concerts 表）：這裡維護，
+# 客人表單的「活動網址」改成從這份清單下拉選，不再自己貼網址。
+
+class Concert(BaseModel):
+    name: str
+    url: str
+
+
+@app.get("/api/concerts")
+async def list_concerts():
+    if not config.LINE_WORKER_URL:
+        return []
+    try:
+        res = requests.get(f"{config.LINE_WORKER_URL}/api/concerts",
+                           headers=_worker_headers(), timeout=8)
+        res.raise_for_status()
+        return res.json()
+    except requests.RequestException as e:
+        raise HTTPException(502, f"連不到 LINE Worker: {e}")
+
+
+@app.post("/api/concerts")
+async def add_concert(c: Concert):
+    name, curl = c.name.strip(), c.url.strip()
+    if not name or not curl:
+        raise HTTPException(400, "名稱和網址都不能為空")
+    _require_worker_url()
+    res = requests.post(f"{config.LINE_WORKER_URL}/api/concerts",
+                        headers=_worker_headers(),
+                        data=json.dumps({"name": name, "url": curl}),
+                        timeout=8)
+    if res.status_code != 200:
+        raise HTTPException(502, f"LINE Worker 回應 {res.status_code}: {res.text[:200]}")
+    return {"ok": True}
+
+
+@app.delete("/api/concerts/{concert_id}")
+async def delete_concert(concert_id: int):
+    _require_worker_url()
+    res = requests.delete(f"{config.LINE_WORKER_URL}/api/concerts/{concert_id}",
+                          headers=_worker_headers(), timeout=8)
+    if res.status_code == 404:
+        raise HTTPException(404)
+    if res.status_code != 200:
+        raise HTTPException(502, f"LINE Worker 回應 {res.status_code}: {res.text[:200]}")
+    return {"ok": True}
+
+
 # ---------- 線上更新（GitHub Release，見 update.py / release.py）----------
 
 @app.get("/api/update/check")
